@@ -7,6 +7,10 @@ and jinn adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `multi_read`: `include_checksum` per-file entries return SHA-256 checksums alongside content; image files return image blocks (bypassing the text budget); passing an unchanged `checksum` short-circuits content for matching files.
+
 ## [0.17.2] - 2026-11-07
 
 ### Changed

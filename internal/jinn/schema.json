@@ -611,6 +611,14 @@
                   ],
                   "description": "Truncation strategy. smart=brace-depth heuristic for C-syntax files.",
                   "default": "head"
+                },
+                "include_checksum": {
+                  "type": "boolean",
+                  "description": "Include the SHA-256 checksum of the whole file."
+                },
+                "if_checksum": {
+                  "type": "string",
+                  "description": "Return an unchanged marker when this whole-file SHA-256 matches."
                 }
               },
               "required": [
