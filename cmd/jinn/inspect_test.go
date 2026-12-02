@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dotcommander/jinn/internal/jinn"
 )
@@ -79,6 +80,17 @@ func TestInspector_ListToolsAndSchema(t *testing.T) {
 	}
 }
 
+type inspectorDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines   []time.Time
+	deadlineErr error
+}
+
+func (r *inspectorDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	return r.deadlineErr
+}
+
 func TestInspector_RunTool(t *testing.T) {
 	t.Parallel()
 
@@ -92,8 +104,12 @@ func TestInspector_RunTool(t *testing.T) {
 	}
 	req.Host = "127.0.0.1"
 	req.Header.Set("Content-Type", "application/json")
-	resp := httptest.NewRecorder()
+	resp := &inspectorDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	started := time.Now()
 	handler.ServeHTTP(resp, req)
+	if len(resp.deadlines) != 2 || !resp.deadlines[0].IsZero() || resp.deadlines[1].Before(started.Add(inspectorWriteTimeout)) {
+		t.Fatalf("expected separate tool execution and response write windows, got %v", resp.deadlines)
+	}
 	if resp.Code != http.StatusOK {
 		t.Fatalf("run status = %d", resp.Code)
 	}

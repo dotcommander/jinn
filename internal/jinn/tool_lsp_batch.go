@@ -97,6 +97,15 @@ func (e *Engine) lspBatchWithLauncher(ctx context.Context, args map[string]inter
 			result.Results[item.Index] = item
 		}
 	}
+	result.countOutcomes()
+	data, err := json.Marshal(result)
+	if err != nil {
+		return "", fmt.Errorf("lsp_batch marshal: %w", err)
+	}
+	return string(data), nil
+}
+
+func (result *lspBatchResult) countOutcomes() {
 	for _, item := range result.Results {
 		if item.OK {
 			result.Succeeded++
@@ -104,11 +113,6 @@ func (e *Engine) lspBatchWithLauncher(ctx context.Context, args map[string]inter
 			result.Failed++
 		}
 	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return "", fmt.Errorf("lsp_batch marshal: %w", err)
-	}
-	return string(data), nil
 }
 
 func (e *Engine) runLSPBatchGroup(ctx context.Context, argv []string, jobs []lspBatchJob, timeout int, launcher lspLauncher) []lspBatchItem {

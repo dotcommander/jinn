@@ -234,24 +234,7 @@ func TestGETRetryDrainBoundariesAndErrors(t *testing.T) {
 			client := NewClient(ClientConfig{MaxBodyBytes: 4})
 			first := &trackedResponseBody{reader: tt.reader, closeErr: tt.closeErr}
 			calls := 0
-			client.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				calls++
-				if calls == 2 && !first.closed {
-					t.Error("retry started before first body was closed")
-				}
-				status, body := http.StatusServiceUnavailable, io.ReadCloser(first)
-				if calls == 2 {
-					status = http.StatusOK
-					body = io.NopCloser(strings.NewReader("done"))
-				}
-				return &http.Response{
-					StatusCode: status,
-					Status:     http.StatusText(status),
-					Header:     http.Header{"Retry-After": []string{"0"}},
-					Body:       body,
-					Request:    req,
-				}, nil
-			})
+			client.httpClient.Transport = retryDrainTransport(t, first, &calls)
 			resp, err := client.Get(context.Background(), "https://example.com/article", nil)
 			if !errors.Is(err, tt.wantErr) || calls != tt.attempts {
 				t.Fatalf("GET = (%+v, %v), calls = %d; want error %v, calls %d", resp, err, calls, tt.wantErr, tt.attempts)
@@ -262,14 +245,42 @@ func TestGETRetryDrainBoundariesAndErrors(t *testing.T) {
 			if !first.closed || first.read != tt.wantRead {
 				t.Fatalf("intermediate body: closed = %v, bytes read = %d; want %d", first.closed, first.read, tt.wantRead)
 			}
-			if tt.wantCode != "" {
-				var coded *CodedError
-				if !errors.As(err, &coded) || coded.Code != tt.wantCode {
-					t.Fatalf("error = %v, want code %q", err, tt.wantCode)
-				}
-			}
+			assertRetryDrainErrorCode(t, err, tt.wantCode)
 		})
 	}
+}
+
+func assertRetryDrainErrorCode(t *testing.T, err error, wantCode string) {
+	t.Helper()
+	if wantCode == "" {
+		return
+	}
+	var coded *CodedError
+	if !errors.As(err, &coded) || coded.Code != wantCode {
+		t.Fatalf("error = %v, want code %q", err, wantCode)
+	}
+}
+
+func retryDrainTransport(t *testing.T, first *trackedResponseBody, calls *int) roundTripFunc {
+	t.Helper()
+	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		(*calls)++
+		if *calls == 2 && !first.closed {
+			t.Error("retry started before first body was closed")
+		}
+		status, body := http.StatusServiceUnavailable, io.ReadCloser(first)
+		if *calls == 2 {
+			status = http.StatusOK
+			body = io.NopCloser(strings.NewReader("done"))
+		}
+		return &http.Response{
+			StatusCode: status,
+			Status:     http.StatusText(status),
+			Header:     http.Header{"Retry-After": []string{"0"}},
+			Body:       body,
+			Request:    req,
+		}, nil
+	})
 }
 
 func TestGETFinalRetryAttemptRetainsBody(t *testing.T) {

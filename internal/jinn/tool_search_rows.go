@@ -122,22 +122,9 @@ type rowRecords struct {
 // parseRowRecords parses JSONL or a JSON array of objects, returning raw
 // record texts with 1-based ordinals, the total count, and top schema keys.
 func parseRowRecords(data []byte) (rowRecords, error) {
-	trimmed := strings.TrimSpace(string(data))
-	var lines []string
-	if strings.HasPrefix(trimmed, "[") {
-		var arr []json.RawMessage
-		if err := json.Unmarshal([]byte(trimmed), &arr); err != nil {
-			return rowRecords{}, fmt.Errorf("rows source: invalid JSON array: %w", err)
-		}
-		for _, raw := range arr {
-			lines = append(lines, string(raw))
-		}
-	} else {
-		for _, line := range strings.Split(trimmed, "\n") {
-			if strings.TrimSpace(line) != "" {
-				lines = append(lines, line)
-			}
-		}
+	lines, err := rowSourceLines(data)
+	if err != nil {
+		return rowRecords{}, err
 	}
 	keyCounts := make(map[string]int)
 	var rows []scoredRow
@@ -174,6 +161,27 @@ func parseRowRecords(data []byte) (rowRecords, error) {
 		keys = keys[:searchRowsSchemaKeys]
 	}
 	return rowRecords{rows: rows, total: len(lines), keys: keys}, nil
+}
+
+func rowSourceLines(data []byte) ([]string, error) {
+	trimmed := strings.TrimSpace(string(data))
+	var lines []string
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &arr); err != nil {
+			return nil, fmt.Errorf("rows source: invalid JSON array: %w", err)
+		}
+		for _, raw := range arr {
+			lines = append(lines, string(raw))
+		}
+	} else {
+		for _, line := range strings.Split(trimmed, "\n") {
+			if strings.TrimSpace(line) != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	return lines, nil
 }
 
 // rankRowRecords scores each record with BM25 over the union of query tokens

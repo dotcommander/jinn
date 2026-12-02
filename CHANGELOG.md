@@ -7,9 +7,19 @@ and jinn adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
 ### Added
 
-- `multi_read`: `include_checksum` per-file entries return SHA-256 checksums alongside content; image files return image blocks (bypassing the text budget); passing an unchanged `checksum` short-circuits content for matching files.
+- `web_fetch` and `web_search` can save local snapshots. Use `web_content` to read stored results without refetching, and `source_check` to find lexical evidence in URLs or document snapshots.
+- `web_search` supports Tavily, bounded query batches, explicit provider selection, fallback categories, and extractive summaries with citations. See the [web migration guide](docs/web-migration.md) for configuration changes.
+- `multi_read` can return SHA-256 checksums and image blocks. A matching per-file checksum skips unchanged content.
+- Plain CLI stdio supports correlated `multi_edit` receipts and exact, cooperative restore requests. Receipts distinguish completed, uncertain, and reserved attempts.
+
+### Changed
+
+- Improved the browser inspector's tool selection, sample arguments, and request handling.
+- Partial batch errors distinguish committed, uncertain, and unstarted writes so callers can reconcile before retrying.
 
 ## [0.17.2] - 2026-11-07
 

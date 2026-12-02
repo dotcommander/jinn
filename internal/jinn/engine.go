@@ -155,6 +155,9 @@ func textResult(s string) *ToolResult {
 //
 // Tools that don't set meta return a nil map. Callers should treat nil as empty.
 func (e *Engine) Dispatch(ctx context.Context, tool string, args map[string]interface{}) (*ToolResult, map[string]any, error) {
+	if tool == "multi_edit_receipt" {
+		return e.mutationReceiptResult(args)
+	}
 	if _, ok := e.lookupToolDescriptor(tool); !ok {
 		return nil, nil, fmt.Errorf("unknown tool: %s", tool)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,10 +15,11 @@ import (
 )
 
 const (
-	inspectorMaxBody = 1 << 20
-	loopbackIPv4     = "127.0.0.1"
-	loopbackIPv6     = "::1"
-	loopbackHost     = "localhost"
+	inspectorMaxBody      = 1 << 20
+	inspectorWriteTimeout = 60 * time.Second
+	loopbackIPv4          = "127.0.0.1"
+	loopbackIPv6          = "::1"
+	loopbackHost          = "localhost"
 )
 
 func serveInspector(ctx context.Context, addr string, version string, mode jinn.ShellMode) error {
@@ -43,7 +45,7 @@ func serveInspector(ctx context.Context, addr string, version string, mode jinn.
 		Handler:           newInspectorHandler(engine, jinn.ResolveVersion(version)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      inspectorWriteTimeout,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -73,19 +75,7 @@ func newInspectorHandler(engine *jinn.Engine, version string) http.Handler {
 	mux.HandleFunc("/api/schema", func(w http.ResponseWriter, r *http.Request) {
 		inspectorSchema(w, r, engine.ShellMode())
 	})
-	mux.HandleFunc("/api/list_tools", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		result, _, err := engine.Dispatch(r.Context(), "list_tools", map[string]any{})
-		if err != nil {
-			writeInspectorError(w, http.StatusInternalServerError, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, result.Text)
-	})
+	mux.HandleFunc("/api/list_tools", inspectorListTools(engine))
 	mux.HandleFunc("/api/run", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -118,7 +108,17 @@ func newInspectorHandler(engine *jinn.Engine, version string) http.Handler {
 		}
 		attachRequestID(&req)
 
-		result, meta, err := engine.Dispatch(r.Context(), req.Tool, req.Args)
+		// Tools own their execution budgets. Give response delivery its own
+		// write window once the tool has finished.
+		controller := http.NewResponseController(w)
+		if deadlineErr := controller.SetWriteDeadline(time.Time{}); deadlineErr != nil && !errors.Is(deadlineErr, http.ErrNotSupported) {
+			writeInspectorError(w, http.StatusInternalServerError, deadlineErr)
+			return
+		}
+		result, meta, err := engine.DispatchRequest(r.Context(), req)
+		if deadlineErr := controller.SetWriteDeadline(time.Now().Add(inspectorWriteTimeout)); deadlineErr != nil && !errors.Is(deadlineErr, http.ErrNotSupported) {
+			fmt.Fprintf(os.Stderr, "inspector response deadline for %q: %v\n", req.RequestID, deadlineErr)
+		}
 		if err != nil {
 			writeInspectorJSON(w, http.StatusOK, errorResponse(err, meta, req.RequestID))
 			return
@@ -127,6 +127,22 @@ func newInspectorHandler(engine *jinn.Engine, version string) http.Handler {
 		writeInspectorJSON(w, http.StatusOK, successResponse(req, result, meta))
 	})
 	return inspectorSecurityHeaders(version, mux)
+}
+
+func inspectorListTools(engine *jinn.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		result, _, err := engine.Dispatch(r.Context(), "list_tools", map[string]any{})
+		if err != nil {
+			writeInspectorError(w, http.StatusInternalServerError, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, result.Text)
+	}
 }
 
 func inspectorIndex(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +208,6 @@ const inspectorHTML = `<!doctype html>
 <style>
 :root {
   --bg: #0b0a14;
-  --panel: #14111f;
   --panel-2: #1e1a2e;
   --text: #ece8f6;
   --muted: #9b93b3;
@@ -340,7 +355,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   background: rgba(167, 139, 250, 0.1);
   border-color: rgba(167, 139, 250, 0.3);
 }
-.tool-button.active {
+.tool-button[hidden] { display: none; }
+.tool-button[aria-current="true"] {
   background: linear-gradient(90deg, rgba(242, 180, 65, 0.14), rgba(167, 139, 250, 0.08));
   border-color: rgba(242, 180, 65, 0.45);
   color: var(--gold-soft);
@@ -473,7 +489,9 @@ pre:empty::before {
 .meta {
   color: var(--muted);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
+#argsError:not(:empty) { padding: 8px 14px; }
 .ok { color: var(--smoke); }
 .bad { color: var(--danger); }
 .warn { color: var(--warning); }
@@ -540,7 +558,8 @@ pre:empty::before {
             </select>
           </div>
         </div>
-        <textarea id="args" spellcheck="false" aria-label="Tool arguments JSON">{}</textarea>
+        <div id="argsError" class="meta bad" role="alert"></div>
+        <textarea id="args" spellcheck="false" aria-label="Tool arguments JSON" aria-describedby="argsError">{}</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
@@ -553,7 +572,7 @@ pre:empty::before {
   </main>
 </div>
 <script>
-const state = { schema: [], capabilities: null, selected: "" };
+const state = { schema: [], capabilities: null, buttons: new Map(), activeRequest: null };
 const el = id => document.getElementById(id);
 
 function toolName(def) {
@@ -589,28 +608,60 @@ function buildSample(params) {
   return out;
 }
 
-function renderTools() {
+function populateTools() {
+  for (const name of state.schema.map(toolName).filter(Boolean)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tool-button";
+    button.dataset.tool = name;
+    button.textContent = name;
+    state.buttons.set(name, button);
+    el("tools").append(button);
+    el("tool").add(new Option(name, name));
+  }
+  filterTools();
+}
+
+function filterTools() {
   const filter = el("filter").value.toLowerCase();
-  const tools = state.schema.map(toolName).filter(Boolean).filter(name => name.toLowerCase().includes(filter));
-  el("tools").innerHTML = tools.map(name => '<button type="button" class="tool-button' + (name === state.selected ? ' active' : '') + '" data-tool="' + name + '">' + name + '</button>').join("");
-  el("tool").innerHTML = state.schema.map(toolName).filter(Boolean).map(name => '<option value="' + name + '">' + name + '</option>').join("");
-  if (state.selected) el("tool").value = state.selected;
+  for (const [name, button] of state.buttons) {
+    button.hidden = !name.toLowerCase().includes(filter);
+  }
 }
 
 function selectTool(name, replaceArgs) {
-  state.selected = name;
+  el("tools").querySelector("[aria-current]")?.removeAttribute("aria-current");
+  state.buttons.get(name)?.setAttribute("aria-current", "true");
+  el("tool").value = name || "";
   const def = toolDef(name);
   el("toolTitle").textContent = name || "Choose your wish";
   el("toolDescription").textContent = def && def.function && def.function.description || "";
   if (replaceArgs && def) {
     el("args").value = JSON.stringify(buildSample(def.function.parameters), null, 2);
+    clearArgsError();
   }
-  renderTools();
 }
 
-function parseArgs() {
-  const text = el("args").value.trim();
-  return text ? JSON.parse(text) : {};
+function clearArgsError() {
+  el("args").removeAttribute("aria-invalid");
+  el("argsError").textContent = "";
+}
+
+function validatedArgs() {
+  const field = el("args");
+  try {
+    const args = JSON.parse(field.value.trim() || "{}");
+    if (!args || typeof args !== "object" || Array.isArray(args)) {
+      throw new Error("Tool arguments must be a JSON object.");
+    }
+    clearArgsError();
+    return args;
+  } catch (err) {
+    field.setAttribute("aria-invalid", "true");
+    el("argsError").textContent = err.message;
+    field.focus();
+    return null;
+  }
 }
 
 async function load() {
@@ -620,34 +671,41 @@ async function load() {
   const first = state.schema[0] && toolName(state.schema[0]);
   el("status").textContent = (state.capabilities.tools || []).length + " wishes";
   el("status").className = "status ok";
+  populateTools();
   selectTool(first, true);
 }
 
 async function runTool() {
+  const args = validatedArgs();
+  if (!args) return;
+  const body = {
+    tool: el("tool").value,
+    args,
+    compress: el("compress").value === "true",
+    client: "jinn-inspector",
+    request_id: crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-")
+  };
+  state.activeRequest = body.request_id;
   const started = performance.now();
+  el("output").textContent = "";
+  el("requestMeta").textContent = JSON.stringify({ tool: body.tool, compress: body.compress, request_id: body.request_id });
   el("responseMeta").textContent = "summoning…";
   el("responseMeta").className = "meta warn";
   try {
-    const body = {
-      tool: el("tool").value,
-      args: parseArgs(),
-      compress: el("compress").value === "true",
-      client: "jinn-inspector",
-      request_id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
-    };
-    el("requestMeta").textContent = JSON.stringify({ tool: body.tool, compress: body.compress });
     const res = await fetch("/api/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     });
     const json = await res.json();
+    if (state.activeRequest !== body.request_id) return;
     el("output").textContent = JSON.stringify(json, null, 2);
     el("responseMeta").textContent = (json.ok ? "wish granted" : "wish denied") + " · HTTP " + res.status + " in " + Math.round(performance.now() - started) + "ms";
     el("responseMeta").className = "meta " + (json.ok ? "ok" : "bad");
   } catch (err) {
+    if (state.activeRequest !== body.request_id) return;
     el("output").textContent = String(err);
-    el("responseMeta").textContent = "the lamp is unresponsive";
+    el("responseMeta").textContent = "Outcome unknown for request " + body.request_id;
     el("responseMeta").className = "meta bad";
   }
 }
@@ -657,13 +715,17 @@ el("tools").addEventListener("click", event => {
   if (button) selectTool(button.dataset.tool, true);
 });
 el("tool").addEventListener("change", event => selectTool(event.target.value, true));
-el("filter").addEventListener("input", renderTools);
+el("filter").addEventListener("input", filterTools);
+el("args").addEventListener("input", clearArgsError);
 el("sample").addEventListener("click", () => selectTool(el("tool").value, true));
 el("format").addEventListener("click", () => {
-  el("args").value = JSON.stringify(parseArgs(), null, 2);
+  const args = validatedArgs();
+  if (args) el("args").value = JSON.stringify(args, null, 2);
 });
 el("run").addEventListener("click", runTool);
 el("clear").addEventListener("click", () => {
+  state.activeRequest = null;
+  clearArgsError();
   el("args").value = "{}";
   el("output").textContent = "";
   el("requestMeta").textContent = "";

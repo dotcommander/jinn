@@ -66,34 +66,15 @@ func (e *Engine) multiRead(args map[string]interface{}) (*ToolResult, error) {
 			continue
 		}
 		if unchanged {
-			if result.Unchanged == nil {
-				result.Unchanged = make(map[string]string)
-			}
-			result.Unchanged[path] = checksum
-			delete(result.Files, path)
-			delete(result.Images, path)
-			delete(result.Checksums, path)
-			delete(result.Truncation, path)
+			result.recordUnchanged(path, checksum)
 			continue
 		}
 		sourceBytes += used
 		if image != nil {
-			// Image blocks bypass the files map and its content-byte budget.
+			// Images bypass the text-byte budget.
 			imageBlocks = append(imageBlocks, *image)
-			if result.Images == nil {
-				result.Images = make(map[string]string)
-			}
-			result.Images[path] = image.MimeType
-			delete(result.Files, path)
-			delete(result.Unchanged, path)
-			delete(result.Checksums, path)
-			delete(result.Truncation, path)
-			if include, _ := entry["include_checksum"].(bool); include {
-				if result.Checksums == nil {
-					result.Checksums = make(map[string]string)
-				}
-				result.Checksums[path] = checksum
-			}
+			result.recordImage(path, image.MimeType)
+			result.recordChecksum(path, checksum, entry)
 			continue
 		}
 
@@ -112,24 +93,58 @@ func (e *Engine) multiRead(args map[string]interface{}) (*ToolResult, error) {
 			break
 		}
 		totalBytes += len(content)
-		result.Files[path] = content
-		delete(result.Unchanged, path)
-		delete(result.Checksums, path)
-		if include, _ := entry["include_checksum"].(bool); include {
-			if result.Checksums == nil {
-				result.Checksums = make(map[string]string)
-			}
-			result.Checksums[path] = checksum
-		}
-
-		if trunc != nil {
-			result.Truncation[path] = *trunc
-			if trunc.NextCall != nil {
-				result.NextCalls = append(result.NextCalls, *trunc.NextCall)
-			}
-		}
+		result.recordText(path, content, trunc)
+		result.recordChecksum(path, checksum, entry)
 	}
 
+	return result.toolResult(imageBlocks)
+}
+
+func (r *multiReadResult) recordUnchanged(path, checksum string) {
+	if r.Unchanged == nil {
+		r.Unchanged = make(map[string]string)
+	}
+	r.Unchanged[path] = checksum
+	delete(r.Files, path)
+	delete(r.Images, path)
+	delete(r.Checksums, path)
+	delete(r.Truncation, path)
+}
+
+func (r *multiReadResult) recordImage(path, mime string) {
+	if r.Images == nil {
+		r.Images = make(map[string]string)
+	}
+	r.Images[path] = mime
+	delete(r.Files, path)
+	delete(r.Unchanged, path)
+	delete(r.Checksums, path)
+	delete(r.Truncation, path)
+}
+
+func (r *multiReadResult) recordChecksum(path, checksum string, entry map[string]any) {
+	if include, _ := entry["include_checksum"].(bool); include {
+		if r.Checksums == nil {
+			r.Checksums = make(map[string]string)
+		}
+		r.Checksums[path] = checksum
+	}
+}
+
+func (r *multiReadResult) recordText(path, content string, trunc *truncationInfo) {
+	r.Files[path] = content
+	delete(r.Unchanged, path)
+	delete(r.Checksums, path)
+
+	if trunc != nil {
+		r.Truncation[path] = *trunc
+		if trunc.NextCall != nil {
+			r.NextCalls = append(r.NextCalls, *trunc.NextCall)
+		}
+	}
+}
+
+func (result *multiReadResult) toolResult(imageBlocks []ContentBlock) (*ToolResult, error) {
 	// If ALL files failed, return a top-level error.
 	if len(result.Files) == 0 && len(result.Unchanged) == 0 && len(imageBlocks) == 0 {
 		return nil, &ErrWithSuggestion{
@@ -208,9 +223,9 @@ func (e *Engine) readMultiReadEntry(path string, entry map[string]interface{}, r
 			return "", nil, nil, 0, "", false, &multiReadError{Error: fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20), Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit}
 		}
 		perFileArgs["include_checksum"] = true
-		imageResult, err := e.readImageFile(resolved, path, detected, perFileArgs)
-		if err != nil {
-			mrErr := errToMultiRead(err)
+		imageResult, imageErr := e.readImageFile(resolved, path, detected, perFileArgs)
+		if imageErr != nil {
+			mrErr := errToMultiRead(imageErr)
 			return "", nil, nil, 0, "", false, &mrErr
 		}
 		if imageResult.Text != "" {
@@ -233,21 +248,19 @@ func (e *Engine) readMultiReadEntry(path string, entry map[string]interface{}, r
 		return "", nil, nil, 0, "", false, &multiReadError{Error: fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20), Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit}
 	}
 
-	content := cr.Content
-	if cr.ByteHint != "" {
-		content += cr.ByteHint
-	}
-
-	var trunc *truncationInfo
-	if cr.Truncated {
-		trunc = &truncationInfo{
-			Truncated:   true,
-			TotalLines:  cr.TotalLines,
-			OutputLines: cr.OutputLines,
-			NextCall:    readNextCall(entry, cr.NextLine),
-		}
-	}
+	content, trunc := multiReadTextOutput(entry, cr)
 	return content, nil, trunc, info.Size(), cr.Checksum, false, nil
+}
+
+func multiReadTextOutput(entry map[string]any, content *readContentResult) (string, *truncationInfo) {
+	text := content.Content + content.ByteHint
+	if !content.Truncated {
+		return text, nil
+	}
+	return text, &truncationInfo{
+		Truncated: true, TotalLines: content.TotalLines, OutputLines: content.OutputLines,
+		NextCall: readNextCall(entry, content.NextLine),
+	}
 }
 
 // errToMultiRead converts an error (typically ErrWithSuggestion) to a multiReadError.

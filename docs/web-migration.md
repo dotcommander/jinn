@@ -10,7 +10,7 @@ any key that was shared with another tool.
 | `searchRouting.providers: ["exa","brave","tavily","gemini"]` | `JINN_WEB_SEARCH_PROVIDER=exa,brave,tavily` | Mapped (Gemini pending a contract probe; see below) |
 | `searchRouting.fallbackOn: [unsupported, transient, quota, network, invalid-response]` | Built-in fallback with normalized categories on each `fallbacks[]` entry | Mapped |
 | `workflow: "auto-summary"` | `web_search` with `workflow: "extractive_summary"` | Partial — deterministic digest, not model synthesis |
-| `summaryModel: "openai-codex/gpt-6-luna"` | None (no model adapter in jinn core) | Decided 2026-11-08 — extractive + caller synthesis; no model adapter in jinn core |
+| `summaryModel` | None | The caller handles synthesis |
 | `allowBrowserCookies: false` | No cookie import exists; keep unset | Dropped by design |
 | Provider API keys (`braveApiKey`, `exaApiKey`, …) | `BRAVE_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `JINA_API_KEY` | Mapped (set explicitly; do not copy secrets) |
 | Self-hosted endpoints | `JINN_WEB_SEARCH_ENDPOINT`, `JINN_WEB_EXA_SEARCH_ENDPOINT`, `TAVILY_SEARCH_ENDPOINT`, `JINN_WEB_SEARXNG_SEARCH_ENDPOINT` | Mapped |
@@ -29,10 +29,7 @@ any key that was shared with another tool.
 - Gemini search has no jinn adapter yet. A Tavily-only chain is the current
   parity bar; adding Gemini requires first validating an API that returns
   searchable, attributable evidence.
-- Extractive summaries select source-provided snippets with result
-  citations and never call a model. Summary contract (decided
-  2026-11-08): the caller (Pi/assistant) synthesizes from the cited
-  digest and underlying results; jinn core has no model adapter,
-  credentials, or synthesis budget.
+- Extractive summaries cite source snippets without calling a model. The caller
+  can synthesize from the cited digest and underlying results.
 - Snapshots are local storage: the read-only MCP profile never exposes
   stored web content; only `--mcp-profile=network` does.

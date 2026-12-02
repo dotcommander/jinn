@@ -30,8 +30,8 @@ func withFileLock(lockPath string, fn func() error) error {
 	return fn()
 }
 
-func (e *Engine) targetLockPath(resolved string) string {
-	digest := sha256.Sum256([]byte(e.workDir + "\x00" + resolved))
+func mutationLockForKey(key string) string {
+	digest := sha256.Sum256([]byte(key))
 	base := os.Getenv("JINN_CONFIG_DIR")
 	if base == "" {
 		if configDir, err := os.UserConfigDir(); err == nil {
@@ -44,7 +44,7 @@ func (e *Engine) targetLockPath(resolved string) string {
 }
 
 func (e *Engine) mutationLockPath() string {
-	return e.targetLockPath("<workspace-mutations>")
+	return mutationLockForKey(e.workDir + "\x00<workspace-mutations>")
 }
 
 func (e *Engine) withTargetLocks(resolved []string, fn func() error) error {
@@ -54,7 +54,14 @@ func (e *Engine) withTargetLocks(resolved []string, fn func() error) error {
 }
 
 func (e *Engine) withTargetLocksOnly(resolved []string, fn func() error) error {
-	paths := append([]string(nil), resolved...)
+	paths := make([]string, 0, len(resolved))
+	for _, target := range resolved {
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, abs)
+	}
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
 	var lock func(int) error
@@ -62,7 +69,8 @@ func (e *Engine) withTargetLocksOnly(resolved []string, fn func() error) error {
 		if index == len(paths) {
 			return fn()
 		}
-		return withFileLock(e.targetLockPath(paths[index]), func() error { return lock(index + 1) })
+		// Overlapping workspace roots share the same destination lock.
+		return withFileLock(mutationLockForKey(paths[index]), func() error { return lock(index + 1) })
 	}
 	return lock(0)
 }

@@ -314,12 +314,24 @@ Each edit object:
 
 - **Validate first.** jinn validates every edit (rooted path, checksum, and match uniqueness) before applying any. If any edit fails validation, zero edits are applied.
 - **Cross-call guard.** Put `if_checksum` on each edit derived from an earlier read. jinn also rechecks preflight bytes immediately before every write.
-- **Per-file atomic writes.** Each changed file is written via temp+rename. If a write fails after validation, earlier successful file writes are not rolled back; the error enumerates them with undo ids (`partial apply — N of M files already written: ... (undo id=...)`) so you can restore or retry the remainder.
+- **Per-file atomic writes.** A partial-batch error lists committed targets and their undo IDs. If a rename succeeded before a durability, history, or receipt error, the report labels that target `uncertain` and lists unstarted targets separately. Reconcile the uncertain target's current checksum and history ID before another mutation.
 - `old_text` cannot be empty in any edit entry. An empty value returns an error immediately, before any edits are applied.
 - **Overlap detection.** Edits targeting overlapping byte ranges in the same file are rejected in the validation phase. The error names which two edit indices conflict. Split them into separate `multi_edit` calls or combine them into a single edit.
 - If any edit's `old_text` and `new_text` are equivalent (including after fuzzy normalization), jinn returns an error and applies nothing.
 - Each edit uses the same matching and normalization rules as [`edit_file`](#edit_file).
 - Multiple edits to the same file are applied sequentially in array order. Later edits in the array see the file as modified by earlier ones (chained edits).
+
+#### Recovering a correlated edit or restore
+
+Use `multi_edit_receipt` with the original `request_id` to read a correlated batch's recorded targets. A missing attempt returns `error_code: "absent"`. An attempt directory without a receipt returns `reserved_incomplete`. A `preparing` receipt identifies the request before its backups finish. Treat either incomplete state as reserved. Retained preimages have a 64 MiB limit per batch and a 256 MiB limit per workspace. Reaching the workspace limit rejects further batches whose backups would exceed it and preserves existing receipts.
+
+After losing a restore response, read its receipt through plain CLI stdio using the same workspace and restore ID.
+
+```json
+{"tool":"multi_edit_restore_receipt","args":{"restore_request_id":"11111111-1111-4111-8111-111111111111"}}
+```
+
+`meta.mutation_restore_lookup.state` reports `absent`, `reserved_incomplete`, or `found`. For `found`, read `meta.mutation_restore` for the recorded outcome. A repeated matching restore returns an error and includes that stored receipt when available.
 
 ### apply_patch
 

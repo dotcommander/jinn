@@ -164,16 +164,10 @@ func (e *Engine) checkPathForMutation(path string) (string, error) {
 // recovery evidence, so writes must never target it even when the history
 // directory nests inside the workspace root (e.g. a home-root workdir).
 func (e *Engine) rejectHistoryTarget(resolved, display string) error {
-	hd := e.historyDir()
-	if hd == "" {
-		return nil
-	}
-	rel, err := filepath.Rel(hd, resolved)
-	if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return &ErrWithSuggestion{
-			Err:        fmt.Errorf("mutations cannot target undo history storage: %s is inside %s", display, hd),
-			Suggestion: "history is non-deletable recovery evidence; list snapshots with undo action=list and restore one instead",
-			Code:       ErrCodeInvalidArgs,
+	for _, hd := range []string{e.historyDir(), e.historyDir() + ".attempts", e.historyDir() + ".restores"} {
+		rel, err := filepath.Rel(hd, resolved)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return &ErrWithSuggestion{Err: fmt.Errorf("mutations cannot target undo history storage: %s is inside %s", display, hd), Suggestion: "history is non-deletable recovery evidence; inspect the exact receipt or undo snapshot instead", Code: ErrCodeInvalidArgs}
 		}
 	}
 	return nil

@@ -52,86 +52,153 @@ func (e *Engine) atomicWriteFile(resolved, content string) error {
 //
 //nolint:gocyclo,gocognit,revive // The linear durability stages deliberately retain their distinct failure boundaries.
 func (e *Engine) atomicWriteFileStaged(resolved, content string, noReplace bool, beforeRename func() error) (bool, error) {
+	staged, err := e.stageFileWrite(resolved, content)
+	if err != nil {
+		return false, err
+	}
+	defer e.discardStagedWrite(staged)
+	return e.publishStagedWrite(staged, noReplace, beforeRename)
+}
+
+type stagedFileWrite struct {
+	resolved, rel, parent, tempName string
+	parentInfo, tempInfo            os.FileInfo
+}
+
+func (e *Engine) discardStagedWrite(staged *stagedFileWrite) {
+	info, err := e.root.Lstat(staged.tempName)
+	if err == nil && staged.tempInfo != nil && os.SameFile(staged.tempInfo, info) {
+		_ = e.root.Remove(staged.tempName)
+	}
+}
+
+func (e *Engine) stageFileWrite(resolved, content string) (*stagedFileWrite, error) {
 	// Capture existing file permissions before overwriting.
 	perm := os.FileMode(0644)
 	rel, relErr := e.rootRelative(resolved)
 	if relErr != nil {
-		return false, relErr
+		return nil, relErr
 	}
-	if info, statErr := e.root.Stat(rel); statErr == nil {
+	info, statErr := e.root.Stat(rel)
+	if statErr == nil {
 		perm = info.Mode().Perm()
 	}
 	parent := filepath.Dir(rel)
 	if mkdirErr := e.root.MkdirAll(parent, 0o750); mkdirErr != nil {
-		return false, mkdirErr
+		return nil, mkdirErr
+	}
+	parentInfo, err := e.root.Lstat(parent)
+	if err != nil {
+		return nil, err
+	}
+	if !parentInfo.IsDir() {
+		return nil, fmt.Errorf("staging parent is not a directory: %s", parent)
 	}
 	var nonce [8]byte
 	if _, randErr := rand.Read(nonce[:]); randErr != nil {
-		return false, randErr
+		return nil, randErr
 	}
 	tempName := filepath.Join(parent, ".jinn-"+hex.EncodeToString(nonce[:]))
 	temp, err := e.root.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	committed := false
+	staged := &stagedFileWrite{resolved: resolved, rel: rel, parent: parent, tempName: tempName, parentInfo: parentInfo}
+	staged.tempInfo, err = temp.Stat()
+	ready := false
 	defer func() {
 		_ = temp.Close()
-		if !committed {
-			_ = e.root.Remove(tempName)
+		if !ready {
+			e.discardStagedWrite(staged)
 		}
 	}()
+	if err != nil {
+		return nil, err
+	}
+	if statErr == nil {
+		if chmodErr := temp.Chmod(perm); chmodErr != nil {
+			return nil, chmodErr
+		}
+	}
 	if _, writeErr := temp.Write([]byte(content)); writeErr != nil {
-		return false, writeErr
+		return nil, writeErr
 	}
 	if syncErr := temp.Sync(); syncErr != nil {
-		return false, syncErr
+		return nil, syncErr
 	}
 	if closeErr := temp.Close(); closeErr != nil {
-		return false, closeErr
+		return nil, closeErr
 	}
+	ready = true
+	return staged, nil
+}
+
+func (e *Engine) publishStagedWrite(staged *stagedFileWrite, noReplace bool, beforeRename func() error) (bool, error) {
+	resolved, rel, parent := staged.resolved, staged.rel, staged.parent
 	if beforeRename != nil {
 		if callbackErr := beforeRename(); callbackErr != nil {
 			return false, callbackErr
 		}
 	}
-	//nolint:nestif // nested guards express one validation/state ladder
-	if noReplace {
-		if linkErr := e.root.Link(tempName, rel); linkErr != nil {
-			if os.IsExist(linkErr) {
-				return false, &ErrWithSuggestion{
-					Err:        fmt.Errorf("stale write rejected: %s appeared since preflight", resolved),
-					Suggestion: "re-read the file, reconcile the external change, and retry",
-					Code:       ErrCodeStaleFile,
-				}
-			}
-			return false, fmt.Errorf("exclusive create: %w", linkErr)
-		}
-		committed = true
-		if rmErr := e.root.Remove(tempName); rmErr != nil {
-			return true, fmt.Errorf("remove staged temp after exclusive create: %w", rmErr)
-		}
-	} else {
-		if renameErr := e.root.Rename(tempName, rel); renameErr != nil {
-			return false, renameErr
-		}
-		committed = true
+	if !e.stagedWriteIsCurrent(staged) {
+		return false, fmt.Errorf("staging directory or file changed before publication: %s", resolved)
 	}
 	dir, err := e.root.Open(parent)
 	if err != nil {
-		return true, fmt.Errorf("open parent directory for durability: %w", err)
+		return false, fmt.Errorf("open parent directory for durability: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	openedParent, err := dir.Stat()
+	if err != nil {
+		return false, fmt.Errorf("stat opened parent directory: %w", err)
+	}
+	if !os.SameFile(staged.parentInfo, openedParent) {
+		return false, fmt.Errorf("opened parent directory changed before publication: %s", resolved)
+	}
+	published, err := e.replaceStagedWrite(staged, noReplace)
+	if err != nil {
+		return published, err
 	}
 	if syncErr := syncMutationDirectory(dir); syncErr != nil {
-		_ = dir.Close()
 		return true, fmt.Errorf("sync parent directory for durability: %w", syncErr)
+	}
+	parentAfter, parentErr := e.root.Lstat(parent)
+	publishedInfo, publishedErr := e.root.Lstat(rel)
+	if parentErr != nil || publishedErr != nil || !os.SameFile(openedParent, parentAfter) || !os.SameFile(staged.tempInfo, publishedInfo) {
+		return true, fmt.Errorf("published file or parent directory changed before durability could be confirmed: %s", resolved)
 	}
 	if closeErr := dir.Close(); closeErr != nil {
 		return true, fmt.Errorf("close parent directory after durability sync: %w", closeErr)
 	}
 
-	// Record the post-write mtime so the staleness tracker stays consistent.
-	if info, err := e.root.Stat(rel); err == nil {
-		e.tracker.record(resolved, info.ModTime(), info.Size())
+	e.tracker.record(resolved, publishedInfo.ModTime(), publishedInfo.Size())
+	return true, nil
+}
+
+func (e *Engine) stagedWriteIsCurrent(staged *stagedFileWrite) bool {
+	parent, parentErr := e.root.Lstat(staged.parent)
+	temp, tempErr := e.root.Lstat(staged.tempName)
+	return parentErr == nil && tempErr == nil && os.SameFile(staged.parentInfo, parent) && os.SameFile(staged.tempInfo, temp)
+}
+
+func (e *Engine) replaceStagedWrite(staged *stagedFileWrite, noReplace bool) (bool, error) {
+	if !noReplace {
+		err := e.root.Rename(staged.tempName, staged.rel)
+		return err == nil, err
+	}
+	if linkErr := e.root.Link(staged.tempName, staged.rel); linkErr != nil {
+		if os.IsExist(linkErr) {
+			return false, &ErrWithSuggestion{
+				Err:        fmt.Errorf("stale write rejected: %s appeared since preflight", staged.resolved),
+				Suggestion: "re-read the file, reconcile the external change, and retry",
+				Code:       ErrCodeStaleFile,
+			}
+		}
+		return false, fmt.Errorf("exclusive create: %w", linkErr)
+	}
+
+	if rmErr := e.root.Remove(staged.tempName); rmErr != nil {
+		return true, fmt.Errorf("remove staged temp after exclusive create: %w", rmErr)
 	}
 	return true, nil
 }
@@ -184,16 +251,40 @@ func (e *Engine) removeFileDurable(resolved string) error {
 // Combining them keeps the invariant structural: no mutating write skips
 // history. Returns the undo id ("" when the snapshot was skipped).
 func (e *Engine) snapshotAndWrite(resolved, displayPath, op string, preContent []byte, content string) (string, error) {
-	id, err := e.recordSnapshotForMutation(resolved, displayPath, op, snapshotTransition{preContent: preContent, expectedAfter: []byte(content), expectedExists: true})
+	return e.snapshotAndPublish(op, preparedWrite{resolved: resolved, path: displayPath, preContent: preContent, updated: content}, nil, nil)
+}
+
+type mutationPublicationObservation struct {
+	historyID                   string
+	published, directoryDurable bool
+}
+
+func (e *Engine) snapshotAndPublish(op string, write preparedWrite, observation *mutationPublicationObservation, staged *stagedFileWrite) (string, error) {
+	resolved, displayPath, preContent, content := write.resolved, write.path, write.preContent, write.updated
+	transition := snapshotTransition{preContent: preContent, expectedAfter: []byte(content), expectedExists: true, correlation: write.correlation}
+	if observation != nil {
+		transition.historyID = observation.historyID
+	}
+	id, err := e.recordSnapshotForMutation(resolved, displayPath, op, transition)
 	if err != nil {
 		return "", err
 	}
 	if e.snapshotPreparedHook != nil {
 		e.snapshotPreparedHook()
 	}
-	mutated, err := e.atomicWriteFileStaged(resolved, content, preContent == nil, func() error {
+	recheck := func() error {
 		return e.verifyPreflightState(resolved, preContent, preContent != nil)
-	})
+	}
+	var mutated bool
+	if staged == nil {
+		mutated, err = e.atomicWriteFileStaged(resolved, content, preContent == nil, recheck)
+	} else {
+		mutated, err = e.publishStagedWrite(staged, preContent == nil, recheck)
+	}
+	if observation != nil {
+		observation.published = mutated
+		observation.directoryDurable = mutated && err == nil && mutationDirectoryDurable()
+	}
 	if err != nil {
 		state := historyStateAborted
 		if mutated {

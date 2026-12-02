@@ -27,11 +27,13 @@ type ToolCapabilities struct {
 
 // Request is the one-shot tool invocation envelope.
 type Request struct {
-	Tool      string                 `json:"tool"`
-	Args      map[string]interface{} `json:"args"`
-	Client    string                 `json:"client,omitempty"`
-	Compress  bool                   `json:"compress,omitempty"`
-	RequestID string                 `json:"request_id,omitempty"`
+	Tool                string                 `json:"tool"`
+	Args                map[string]interface{} `json:"args"`
+	Client              string                 `json:"client,omitempty"`
+	Compress            bool                   `json:"compress,omitempty"`
+	RequestID           string                 `json:"request_id,omitempty"`
+	MutationCorrelation *MutationCorrelation   `json:"mutation_correlation,omitempty"`
+	rawArgs             json.RawMessage
 }
 
 // ContentBlock represents a typed piece of content in a tool response (text or image).
@@ -51,12 +53,14 @@ type NextCall struct {
 // UnmarshalJSON strictly decodes the request envelope. Compatibility coercion
 // is intentionally rejected at this trust boundary.
 func (r *Request) UnmarshalJSON(data []byte) error {
+	*r = Request{}
 	type aliasRequest struct {
-		Tool      string          `json:"tool"`
-		Args      json.RawMessage `json:"args"`
-		Client    string          `json:"client,omitempty"`
-		Compress  bool            `json:"compress,omitempty"`
-		RequestID string          `json:"request_id,omitempty"`
+		Tool                string               `json:"tool"`
+		Args                json.RawMessage      `json:"args"`
+		Client              string               `json:"client,omitempty"`
+		Compress            bool                 `json:"compress,omitempty"`
+		RequestID           string               `json:"request_id,omitempty"`
+		MutationCorrelation *MutationCorrelation `json:"mutation_correlation,omitempty"`
 	}
 	var a aliasRequest
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -67,20 +71,21 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 	if strings.TrimSpace(a.Tool) == "" {
 		return errors.New("tool is required")
 	}
-	r.Tool = a.Tool
-	r.Client = a.Client
-	r.Compress = a.Compress
-	r.RequestID = a.RequestID
-
+	next := Request{
+		Tool: a.Tool, Client: a.Client, Compress: a.Compress,
+		RequestID: a.RequestID, MutationCorrelation: a.MutationCorrelation,
+		rawArgs: append(json.RawMessage(nil), a.Args...),
+	}
 	if len(a.Args) == 0 {
-		r.Args = map[string]interface{}{}
-		return nil
+		next.Args = map[string]interface{}{}
+	} else {
+		var m map[string]interface{}
+		if err := json.Unmarshal(a.Args, &m); err != nil || m == nil {
+			return errors.New("args must be a JSON object")
+		}
+		next.Args = m
 	}
-	var m map[string]interface{}
-	if err := json.Unmarshal(a.Args, &m); err != nil || m == nil {
-		return errors.New("args must be a JSON object")
-	}
-	r.Args = m
+	*r = next
 	return nil
 }
 

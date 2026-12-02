@@ -32,24 +32,27 @@ type snapshotTransition struct {
 	preContent     []byte
 	expectedAfter  []byte
 	expectedExists bool
+	correlation    *MutationCorrelation
+	historyID      string
 }
 
 // historyEntry is one slot in the ring-buffer index.
 type historyEntry struct {
-	ID            string          `json:"id"`                  // sha256[:16] of (workdir+path+timestamp)
-	Target        string          `json:"target,omitempty"`    // normalized workspace-relative target
-	AbsPath       string          `json:"abs_path,omitempty"`  // legacy index compatibility
-	DisplayPath   string          `json:"display_path"`        // user-visible relative path
-	Op            string          `json:"op"`                  // write_file, edit_file, multi_edit
-	BlobID        string          `json:"blob_id,omitempty"`   // history-root-relative blob identifier
-	BlobPath      string          `json:"blob_path,omitempty"` // legacy index compatibility
-	BlobSize      int64           `json:"blob_size"`           // pre-content byte count
-	BlobHash      string          `json:"blob_hash"`           // sha256 hex of blob content
-	Created       bool            `json:"created"`             // true when file didn't exist before op
-	Timestamp     time.Time       `json:"timestamp"`
-	Before        historyIdentity `json:"before,omitempty"`
-	ExpectedAfter historyIdentity `json:"expected_after,omitempty"`
-	State         string          `json:"state,omitempty"` // prepared, committed, aborted, uncertain
+	MutationCorrelation *MutationCorrelation `json:"mutation_correlation,omitempty"`
+	ID                  string               `json:"id"`                  // sha256[:16] of (workdir+path+timestamp)
+	Target              string               `json:"target,omitempty"`    // normalized workspace-relative target
+	AbsPath             string               `json:"abs_path,omitempty"`  // legacy index compatibility
+	DisplayPath         string               `json:"display_path"`        // user-visible relative path
+	Op                  string               `json:"op"`                  // write_file, edit_file, multi_edit
+	BlobID              string               `json:"blob_id,omitempty"`   // history-root-relative blob identifier
+	BlobPath            string               `json:"blob_path,omitempty"` // legacy index compatibility
+	BlobSize            int64                `json:"blob_size"`           // pre-content byte count
+	BlobHash            string               `json:"blob_hash"`           // sha256 hex of blob content
+	Created             bool                 `json:"created"`             // true when file didn't exist before op
+	Timestamp           time.Time            `json:"timestamp"`
+	Before              historyIdentity      `json:"before,omitempty"`
+	ExpectedAfter       historyIdentity      `json:"expected_after,omitempty"`
+	State               string               `json:"state,omitempty"` // prepared, committed, aborted, uncertain
 }
 
 // historyFile is the on-disk index.
@@ -131,6 +134,9 @@ func (e *Engine) reconcileHistoryLocked(hf *historyFile) error {
 			// A post-mutation durability failure is not a crash window: preserve
 			// explicit uncertainty for operator recovery rather than promoting it
 			// merely because current bytes happen to match the expected state.
+			continue
+		}
+		if entry.MutationCorrelation != nil {
 			continue
 		}
 		if entry.State != historyStatePrepared {
@@ -300,6 +306,9 @@ func (e *Engine) recordSnapshotLockedStrict(absPath, displayPath, op string, tra
 	raw := e.workDir + absPath + ts.Format(time.RFC3339Nano)
 	idHash := sha256.Sum256([]byte(raw))
 	id := hex.EncodeToString(idHash[:])[:16]
+	if transition.historyID != "" {
+		id = transition.historyID
+	}
 
 	created := transition.preContent == nil
 
@@ -332,18 +341,19 @@ func (e *Engine) recordSnapshotLockedStrict(absPath, displayPath, op string, tra
 		expected.Hash = sha256HexBytes(transition.expectedAfter)
 	}
 	entry := historyEntry{
-		ID:            id,
-		Target:        target,
-		DisplayPath:   displayPath,
-		Op:            op,
-		BlobID:        blobID,
-		BlobHash:      blobHash,
-		BlobSize:      blobSize,
-		Created:       created,
-		Timestamp:     ts,
-		Before:        before,
-		ExpectedAfter: expected,
-		State:         historyStatePrepared,
+		ID:                  id,
+		MutationCorrelation: transition.correlation,
+		Target:              target,
+		DisplayPath:         displayPath,
+		Op:                  op,
+		BlobID:              blobID,
+		BlobHash:            blobHash,
+		BlobSize:            blobSize,
+		Created:             created,
+		Timestamp:           ts,
+		Before:              before,
+		ExpectedAfter:       expected,
+		State:               historyStatePrepared,
 	}
 
 	hf.Entries = append(hf.Entries, entry)

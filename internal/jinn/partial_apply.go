@@ -10,28 +10,20 @@ import (
 // partial-failure reporting. undoID may be "" (snapshots are best-effort).
 type appliedRef struct{ path, undoID, resolved string }
 
-// partialApplyErr wraps failErr with the list of files already applied so
-// the agent can undo-restore them or retry only the remainder. failErr is
-// expected to already name the failing file. With nothing applied yet the
-// original error is returned unchanged. When some members already committed,
-// the error ends with an exact batch receipt naming the partial set, the
-// failed member, the publication total, and the unstarted set; committed
-// edits are never replayed: the caller retries only failed and unstarted
-// members.
-// partialApplyInfo bundles the partial-apply reporting context:
-// the operation name, the applied set, the unstarted set, the failed
-// member, and the publication total.
+// uncertain identifies a rename that succeeded before a later durability,
+// history, or receipt error. Retrying it could overwrite current content.
 type partialApplyInfo struct {
 	op        string
 	applied   []appliedRef
 	unstarted []string
 	failed    string
+	uncertain *appliedRef
 	total     int
 }
 
 func partialApplyErr(info partialApplyInfo, failErr error) error {
 	op, applied, unstarted, failed, total := info.op, info.applied, info.unstarted, info.failed, info.total
-	if len(applied) == 0 {
+	if len(applied) == 0 && info.uncertain == nil {
 		return failErr
 	}
 	parts := make([]string, len(applied))
@@ -48,9 +40,16 @@ func partialApplyErr(info partialApplyInfo, failErr error) error {
 			parts[i] = a.path
 		}
 	}
-	remaining := append([]string{}, unstarted...)
+	if u := info.uncertain; u != nil {
+		return &ErrWithSuggestion{
+			Err: fmt.Errorf("%s: %w [batch: partial=%d; committed=[%s]; uncertain=%s (undo id=%s); publication=%d; unstarted=[%s]]",
+				op, failErr, len(committed), strings.Join(parts, ", "), u.path, u.undoID, total, strings.Join(unstarted, ", ")),
+			Suggestion: "the rename succeeded. Reconcile the uncertain target's current checksum and history ID before another mutation. Only unstarted members are candidates for a fresh retry",
+			Code:       ErrCodeConflict,
+		}
+	}
 	receipt := fmt.Sprintf(" [batch: partial=%d; failed=%s; publication=%d; unstarted=%s]",
-		len(parts), failed, total, strings.Join(remaining, ", "))
+		len(parts), failed, total, strings.Join(unstarted, ", "))
 	code := ErrCodeConflict
 	var sErr *ErrWithSuggestion
 	if errors.As(failErr, &sErr) && sErr.Code != "" {

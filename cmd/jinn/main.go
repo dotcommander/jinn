@@ -206,13 +206,26 @@ func run(ctx context.Context) error {
 	}
 	attachRequestID(&req)
 
-	result, meta, err := e.Dispatch(sigCtx, req.Tool, req.Args)
+	result, meta, err := dispatchStdioRequest(sigCtx, e, req)
 	if err != nil {
 		return fail(errorResponse(err, meta, req.RequestID))
 	}
 
 	applyCompression(req, result)
 	return writeResponse(successResponse(req, result, meta))
+}
+
+func dispatchStdioRequest(ctx context.Context, engine *jinn.Engine, req jinn.Request) (*jinn.ToolResult, map[string]any, error) {
+	if (req.Tool != "multi_edit_restore" && req.Tool != "multi_edit_restore_receipt") || req.MutationCorrelation != nil {
+		return engine.DispatchRequest(ctx, req)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if req.Tool == "multi_edit_restore_receipt" {
+		return engine.MutationRestoreReceiptLookup(req.Args)
+	}
+	return engine.RestoreMutationContext(ctx, req.Args)
 }
 
 //nolint:goconst // Repeated CLI flag spellings are the public command grammar, not shared data.
@@ -348,6 +361,9 @@ func errorResponse(err error, meta map[string]any, requestID string) jinn.Respon
 		Risk:           risk,
 		Classification: classification,
 		RequestID:      requestID,
+	}
+	if receipt, ok := meta["mutation_restore"]; ok {
+		resp.Meta = map[string]any{"mutation_restore": receipt}
 	}
 	var sErr *jinn.ErrWithSuggestion
 	if errors.As(err, &sErr) {

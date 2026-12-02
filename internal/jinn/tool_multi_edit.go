@@ -151,6 +151,10 @@ func (e *Engine) parseAndResolveEdits(editsRaw []interface{}, requireChecksums b
 }
 
 func (e *Engine) multiEdit(args map[string]interface{}) (*ToolResult, error) {
+	return e.multiEditCorrelated(args, nil)
+}
+
+func (e *Engine) multiEditCorrelated(args map[string]interface{}, correlation *MutationCorrelation) (*ToolResult, error) {
 	editsRaw, ok := args["edits"].([]interface{})
 	if !ok || len(editsRaw) == 0 {
 		return nil, &ErrWithSuggestion{
@@ -174,13 +178,13 @@ func (e *Engine) multiEdit(args map[string]interface{}) (*ToolResult, error) {
 	var result *ToolResult
 	err := e.withTargetLocks(targets, func() error {
 		var innerErr error
-		result, innerErr = e.multiEditLocked(args, editsRaw)
+		result, innerErr = e.multiEditLocked(args, editsRaw, correlation)
 		return innerErr
 	})
 	return result, err
 }
 
-func (e *Engine) multiEditLocked(args map[string]interface{}, editsRaw []interface{}) (*ToolResult, error) {
+func (e *Engine) multiEditLocked(args map[string]interface{}, editsRaw []interface{}, correlation ...*MutationCorrelation) (*ToolResult, error) {
 
 	// Phase 1a: parse inputs, check paths, read originals. Every member is
 	// validated; any failure rejects the whole batch publishing nothing.
@@ -207,7 +211,7 @@ func (e *Engine) multiEditLocked(args map[string]interface{}, editsRaw []interfa
 	}
 
 	// Phase 2: apply all edits with per-file atomic writes.
-	wr, err := e.writePendingEdits(edits)
+	wr, err := e.writePendingEdits(edits, correlation...)
 	if err != nil {
 		return nil, err
 	}

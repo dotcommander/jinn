@@ -1,11 +1,73 @@
 package jinn
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestBatchReceipt_PostRenameHistoryFailure(t *testing.T) {
+	for _, correlated := range []bool{false, true} {
+		name := "ordinary"
+		if correlated {
+			name = "correlated"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, dir := historyEngine(t)
+			paths := []string{"a.txt", "b.txt", "c.txt"}
+			for _, path := range paths {
+				writeTestFile(t, dir, path, "alpha beta\n")
+			}
+			var historyID string
+			e.snapshotPreparedHook = func() {
+				hf, err := e.loadHistory()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(hf.Entries) == 2 {
+					historyID = hf.Entries[1].ID
+					hf.Entries = hf.Entries[:1]
+					if err := e.saveHistory(hf); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			input := preparedWriteToolArgs("multi_edit", paths, false)
+			req := Request{Tool: "multi_edit", Args: input}
+			if correlated {
+				data, err := json.Marshal(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req = correlatedRequest(t, string(data))
+			}
+			_, _, err := e.DispatchRequest(t.Context(), req)
+			var failure *ErrWithSuggestion
+			if historyID == "" || !errors.As(err, &failure) ||
+				!strings.Contains(err.Error(), "committed=[a.txt (undo id=") ||
+				!strings.Contains(err.Error(), "uncertain=b.txt (undo id="+historyID+")") ||
+				!strings.Contains(err.Error(), "unstarted=[c.txt]") ||
+				!strings.Contains(failure.Suggestion, "Reconcile") {
+				t.Fatalf("missing reconciliation boundary: %v", err)
+			}
+			for i, want := range []string{"new new\n", "new new\n", "alpha beta\n"} {
+				data, err := os.ReadFile(filepath.Join(dir, paths[i]))
+				if string(data) != want || err != nil {
+					t.Fatalf("%s = %q, %v", paths[i], data, err)
+				}
+			}
+			if correlated {
+				r, err := e.loadMutationReceipt(req.RequestID)
+				if err != nil || r.Targets[1].State != "uncertain" || !r.Targets[1].Published || r.Targets[1].HistoryID != historyID || r.Targets[2].State != "unstarted" {
+					t.Fatalf("stored boundary: %+v, %v", r, err)
+				}
+			}
+		})
+	}
+}
 
 func TestBatchReceipt_ListsPartialFailedUnstarted(t *testing.T) {
 	t.Parallel()

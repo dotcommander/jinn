@@ -2,6 +2,7 @@ package jinn
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -115,7 +116,7 @@ func dryRunResult(edits []pendingEdit) *ToolResult {
 
 // writePendingEdits records snapshots and atomically writes each edit in order,
 // returning per-edit result lines, the first changed line, and collected diffs.
-func (e *Engine) writePendingEdits(edits []pendingEdit) (writeResult, error) {
+func (e *Engine) writePendingEdits(edits []pendingEdit, correlation ...*MutationCorrelation) (writeResult, error) {
 	var wr writeResult
 	for _, ed := range edits {
 		dr := generateEditDiff(string(ed.preContent), ed.updated, ed.path, ed.matchInfo, ed.oldText, ed.newText, 3)
@@ -146,23 +147,52 @@ func (e *Engine) writePendingEdits(edits []pendingEdit) (writeResult, error) {
 			updated:    ed.updated,
 		})
 	}
+	if len(correlation) > 0 && correlation[0] != nil {
+		if err := e.bindPreparedWrites(writes, order, correlation[0]); err != nil {
+			return writeResult{}, err
+		}
+	}
 	if err := e.commitPreparedWrites("multi_edit", writes, func(index int) {
-		ed := grouped[order[index]]
-		line := fmt.Sprintf("edited %s", ed.path)
-		if ed.fuzzy {
-			line += " (fuzzy match)"
-		}
-		if ed.showContext > 0 {
-			if data, _, rerr := e.readRegularFile(ed.resolved, maxFileSize); rerr == nil {
-				newLineCount := strings.Count(ed.newText, "\n") + 1
-				line += fmt.Sprintf("\n--- context ---\n%s", formatEditContext(data, ed.matchInfo, newLineCount, ed.showContext))
-			}
-		}
-		wr.results = append(wr.results, line)
+		wr.results = append(wr.results, e.describePendingEdit(grouped[order[index]]))
 	}); err != nil {
 		return writeResult{}, err
 	}
 	return wr, nil
+}
+
+func (e *Engine) bindPreparedWrites(writes []preparedWrite, order []string, correlation *MutationCorrelation) error {
+	bound := *correlation
+	workspace, err := filepath.Abs(e.historyOwnerEngine().workDir)
+	if err != nil {
+		return err
+	}
+	bound.Workspace = workspace
+	bound.Targets = make([]string, 0, len(order))
+	for _, resolved := range order {
+		target, err := e.historyOwnerEngine().rootRelative(resolved)
+		if err != nil {
+			return err
+		}
+		bound.Targets = append(bound.Targets, target)
+	}
+	for i := range writes {
+		writes[i].correlation = &bound
+	}
+	return nil
+}
+
+func (e *Engine) describePendingEdit(ed pendingEdit) string {
+	line := fmt.Sprintf("edited %s", ed.path)
+	if ed.fuzzy {
+		line += " (fuzzy match)"
+	}
+	if ed.showContext > 0 {
+		if data, _, rerr := e.readRegularFile(ed.resolved, maxFileSize); rerr == nil {
+			newLineCount := strings.Count(ed.newText, "\n") + 1
+			line += fmt.Sprintf("\n--- context ---\n%s", formatEditContext(data, ed.matchInfo, newLineCount, ed.showContext))
+		}
+	}
+	return line
 }
 
 // buildEditDetails aggregates per-edit match info into the editDetails summary.

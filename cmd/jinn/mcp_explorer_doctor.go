@@ -112,15 +112,7 @@ func runMCPDoctor(ctx context.Context, args []string) error {
 		check, checkFailed := doctorOfflineCheck(alias, server)
 		outcomes[index] = mcpDoctorLiveOutcome{check: check, failed: checkFailed}
 	}
-	if config.all {
-		doctorConcurrentLiveChecks(ctx, config.timeout, outcomes, doctorLiveCheck)
-	} else if config.live {
-		for index := range outcomes {
-			if !outcomes[index].failed {
-				outcomes[index] = doctorLiveCheck(ctx, config.timeout, outcomes[index].check)
-			}
-		}
-	}
+	doctorRunLiveChecks(ctx, config, outcomes)
 	failed := len(warnings) != 0
 	approvalDrift := false
 	for _, outcome := range outcomes {
@@ -138,6 +130,18 @@ func runMCPDoctor(ctx context.Context, args []string) error {
 		return mcpDoctorDriftReportedError{}
 	}
 	return nil
+}
+
+func doctorRunLiveChecks(ctx context.Context, config mcpDoctorConfig, outcomes []mcpDoctorLiveOutcome) {
+	if config.all {
+		doctorConcurrentLiveChecks(ctx, config.timeout, outcomes, doctorLiveCheck)
+	} else if config.live {
+		for index := range outcomes {
+			if !outcomes[index].failed {
+				outcomes[index] = doctorLiveCheck(ctx, config.timeout, outcomes[index].check)
+			}
+		}
+	}
 }
 
 // doctorConcurrentLiveChecks writes each result to its original slot so completion order

@@ -34,9 +34,7 @@ func TestMCPLoggingEnrichment(t *testing.T) {
 		calls := 0
 		record := mcpLogRecord{}
 		enrichMCPLogRecord(&record, nil, &protocol.CallToolResult{StructuredContent: countingMCPContent{calls: &calls, payload: payload}})
-		if calls != 1 || record.ResultBytes != len(payload) || record.RouteID != "route" || record.JinnTool != "search" || record.Confidence != "high" || record.ScoreMargin == nil || *record.ScoreMargin != 3 || record.ErrorCode != "failed" || record.Retryable == nil || !*record.Retryable || len(record.Recommendations) != 1 || record.Recommendations[0] != "first" || !record.Truncated {
-			t.Fatalf("calls = %d, record = %+v", calls, record)
-		}
+		assertGenericMCPLogRecord(t, calls, payload, record)
 	})
 	t.Run("generic tags", func(t *testing.T) {
 		t.Parallel()
@@ -74,6 +72,10 @@ func TestMCPLoggingEnrichment(t *testing.T) {
 			t.Fatalf("calls = %d, record = %+v", calls, record)
 		}
 	})
+}
+
+func TestMCPLoggingTypedEnrichment(t *testing.T) {
+	t.Parallel()
 	t.Run("typed marshal failure", func(t *testing.T) {
 		t.Parallel()
 		margin := 7
@@ -97,6 +99,13 @@ func TestMCPLoggingEnrichment(t *testing.T) {
 			t.Fatalf("record = %+v", record)
 		}
 	})
+}
+
+func assertGenericMCPLogRecord(t *testing.T, calls int, payload string, record mcpLogRecord) {
+	t.Helper()
+	if calls != 1 || record.ResultBytes != len(payload) || record.RouteID != "route" || record.JinnTool != "search" || record.Confidence != "high" || record.ScoreMargin == nil || *record.ScoreMargin != 3 || record.ErrorCode != "failed" || record.Retryable == nil || !*record.Retryable || len(record.Recommendations) != 1 || record.Recommendations[0] != "first" || !record.Truncated {
+		t.Fatalf("calls = %d, record = %+v", calls, record)
+	}
 }
 
 func TestMCPLoggerConfigurationAndPrivatePath(t *testing.T) {

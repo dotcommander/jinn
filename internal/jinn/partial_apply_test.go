@@ -11,8 +11,7 @@ import (
 
 var undoIDRe = regexp.MustCompile(`undo id=[0-9a-f]{16}`)
 
-// partialFixture creates a/f1.txt, b/f2.txt, c/f3.txt and makes b/
-// unwritable so the second write of a batch fails mid-way.
+// Make b/ unwritable after staging, so the second publication fails.
 func partialFixture(t *testing.T) (*Engine, string) {
 	t.Helper()
 	if os.Geteuid() == 0 {
@@ -23,8 +22,11 @@ func partialFixture(t *testing.T) (*Engine, string) {
 		writeTestFile(t, dir, filepath.Join(sub, "f.txt"), "hello world\n")
 	}
 	roDir := filepath.Join(dir, "b")
-	if err := os.Chmod(roDir, 0o555); err != nil {
-		t.Fatal(err)
+	e.snapshotPreparedHook = func() {
+		if err := os.Chmod(roDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		e.snapshotPreparedHook = nil
 	}
 	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
 	return e, dir
