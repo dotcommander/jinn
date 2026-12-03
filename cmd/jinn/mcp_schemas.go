@@ -137,7 +137,7 @@ func mcpCallInputSchemaForProfile(profile mcpProfile) map[string]any {
 		compress[key] = value
 	}
 	delete(compress, "default")
-	compress["description"] = "Apply Jinn's deterministic context compression to text output. In the network profile, local read-only tools default to true and web_fetch/web_search default to false; set explicitly to override."
+	compress["description"] = "Apply Jinn's deterministic context compression to text output. In the network profile, local read-only tools default to true and web defaults to false; set explicitly to override."
 	properties["compress"] = compress
 	schema["properties"] = properties
 	return schema

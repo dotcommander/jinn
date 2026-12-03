@@ -10,8 +10,8 @@ import (
 func TestToolRegistryNamesAreUniqueAndMatchSchema(t *testing.T) {
 	t.Parallel()
 	names := registeredToolNames()
-	if len(names) == 0 {
-		t.Fatal("tool registry is empty")
+	if len(names) != 20 {
+		t.Fatalf("tool registry has %d tools, want 20", len(names))
 	}
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -37,7 +37,7 @@ func TestToolRegistryNamesAreUniqueAndMatchSchema(t *testing.T) {
 
 func TestToolRegistryRouteRisks(t *testing.T) {
 	t.Parallel()
-	for _, descriptor := range toolCatalog {
+	for _, descriptor := range toolCatalog() {
 		switch descriptor.routeRisk {
 		case toolRouteRiskReadOnly, toolRouteRiskMutating, toolRouteRiskShell, toolRouteRiskNetwork:
 		default:
@@ -49,25 +49,22 @@ func TestToolRegistryRouteRisks(t *testing.T) {
 func TestToolRegistryFeatureMap(t *testing.T) {
 	t.Parallel()
 	want := map[string][]string{
-		"edit_file":      {"dry_run", "fuzzy_indent", "show_context"},
-		"multi_edit":     {"overlap_detection", "show_context", "dry_run"},
-		"run_shell":      {"risk_classification", "exit_classification", "dry_run", "stdout_stderr_split", "recovery_hints", "compress_output"},
-		"search_files":   {"literal", "context_lines", "format_json", "case_insensitive", "zero_match_reason", "offset", "next_call", "rows_mode"},
-		"read_file":      {"truncate_strategy", "include_checksum", "tail", "next_call"},
-		"multi_read":     {"per_file_windowing", "partial_success", "next_calls"},
-		"write_file":     {"dry_run"},
-		"stat_file":      {"encoding_detection", "line_ending_detection", "bom_detection"},
-		"list_dir":       {"changed_since", "offset", "next_call"},
-		"find_files":     {"offset", "next_call"},
-		"diff_files":     {"context_lines"},
-		"search_replace": {"regex", "capture_groups", "multi_file", "glob_patterns", "replace_all", "dry_run", "case_insensitive", "multiline"},
-		"run_plan":       {"compact_steps"},
-		"lsp_query":      {"definition", "references", "hover", "symbols", "diagnostics", "rename", "symbol_column", "context_lines"},
-		"lsp_batch":      {"shared_server", "partial_success", "input_order"},
-		"web_fetch":      {"url_safety", "reader", "render", "cache"},
-		"web_search":     {"brave", "exa", "tavily", "searxng", "domain_filters", "result_limit"},
-		"web_content":    {"snapshots"},
-		"source_check":   {"lexical_evidence"},
+		"edit_file":       {"dry_run", "fuzzy_indent", "show_context", "target_ref", "source_ref", "position"},
+		"multi_edit":      {"overlap_detection", "show_context", "dry_run"},
+		"run_shell":       {"risk_classification", "exit_classification", "dry_run", "stdout_stderr_split", "recovery_hints", "compress_output"},
+		"search_files":    {"literal", "context_lines", "format_json", "case_insensitive", "zero_match_reason", "offset", "next_call", "rows_mode"},
+		"read_file":       {"truncate_strategy", "include_checksum", "tail", "next_call", "ranges", "span_refs", "per_file_windowing", "partial_success", "next_calls"},
+		"write_file":      {"dry_run"},
+		"stat_file":       {"encoding_detection", "line_ending_detection", "bom_detection"},
+		"list_dir":        {"changed_since", "offset", "next_call"},
+		"find_files":      {"offset", "next_call"},
+		"diff_files":      {"context_lines"},
+		"search_replace":  {"regex", "capture_groups", "multi_file", "glob_patterns", "replace_all", "dry_run", "case_insensitive", "multiline"},
+		"run_plan":        {"compact_steps", "result_binding"},
+		"project":         {"detect", "orient", "topic", "citations"},
+		"change_proposal": {"isolated_check", "guarded_apply"},
+		"lsp_query":       {"definition", "references", "hover", "symbols", "diagnostics", "rename", "symbol_column", "context_lines", "shared_server", "partial_success", "input_order"},
+		"web":             {"search", "fetch", "content", "check", "url_safety", "reader", "render", "cache", "brave", "exa", "tavily", "searxng", "domain_filters", "result_limit", "snapshots", "lexical_evidence"},
 	}
 	got := registeredToolFeatures()
 	if !reflect.DeepEqual(got, want) {
@@ -104,28 +101,26 @@ func TestToolRegistryDispatcherCompleteness(t *testing.T) {
 	t.Cleanup(func() { _ = e.Close() })
 
 	calls := map[string]map[string]interface{}{
-		"run_plan":       args("plan", map[string]interface{}{"root": "missing", "nodes": []interface{}{}}),
-		"run_shell":      args("command", ""),
-		"read_file":      args("path", "missing.txt"),
-		"multi_read":     args("files", []interface{}{}),
-		"write_file":     args("path", "out.txt", "content", "x", "dry_run", true),
-		"edit_file":      args("path", "missing.txt", "old_text", "a", "new_text", "b", "dry_run", true),
-		"multi_edit":     args("edits", []interface{}{}, "dry_run", true),
-		"apply_patch":    args("patch", "invalid", "dry_run", true),
-		"search_files":   args("pattern", "needle", "path", "."),
-		"stat_file":      args("path", "missing.txt"),
-		"list_dir":       args("path", "."),
-		"find_files":     args("pattern", "*.go"),
-		"list_tools":     nil,
-		"detect_project": nil,
-		"memory":         args("action", "invalid"),
-		"undo":           args("action", "invalid"),
-		"lsp_query":      args("action", "invalid", "path", "missing.go"),
-		"lsp_batch":      args("queries", []interface{}{}),
-		"diff_files":     args("path_a", "missing-a", "path_b", "missing-b"),
-		"search_replace": args("pattern", "x", "replacement", "y", "files", []interface{}{"missing.txt"}, "dry_run", true),
-		"web_fetch":      args("url", "http://127.0.0.1/"),
-		"web_search":     args("query", "jinn"),
+		"run_plan":        args("plan", map[string]interface{}{"root": "missing", "nodes": []interface{}{}}),
+		"run_shell":       args("command", ""),
+		"read_file":       args("path", "missing.txt"),
+		"write_file":      args("path", "out.txt", "content", "x", "dry_run", true),
+		"edit_file":       args("path", "missing.txt", "old_text", "a", "new_text", "b", "dry_run", true),
+		"multi_edit":      args("edits", []interface{}{}, "dry_run", true),
+		"apply_patch":     args("patch", "invalid", "dry_run", true),
+		"search_files":    args("pattern", "needle", "path", "."),
+		"stat_file":       args("path", "missing.txt"),
+		"list_dir":        args("path", "."),
+		"find_files":      args("pattern", "*.go"),
+		"list_tools":      nil,
+		"project":         args("action", "orient", "topic", "entrypoint"),
+		"change_proposal": args("action", "inspect", "proposal_id", "invalid"),
+		"memory":          args("action", "invalid"),
+		"undo":            args("action", "invalid"),
+		"lsp_query":       args("action", "invalid", "path", "missing.go"),
+		"diff_files":      args("path_a", "missing-a", "path_b", "missing-b"),
+		"search_replace":  args("pattern", "x", "replacement", "y", "files", []interface{}{"missing.txt"}, "dry_run", true),
+		"web":             args("action", "fetch", "url", "http://127.0.0.1/"),
 	}
 
 	for _, name := range registeredToolNames() {
@@ -148,5 +143,17 @@ func TestToolRegistryUnknownToolContract(t *testing.T) {
 	}
 	if errors.Is(err, errRegisteredToolNotDispatched) {
 		t.Fatal("unknown caller input was classified as dispatcher drift")
+	}
+}
+
+func TestToolRegistryRemovedNamesAreUnknown(t *testing.T) {
+	t.Parallel()
+	engine := New(t.TempDir(), "test")
+	t.Cleanup(func() { _ = engine.Close() })
+	for _, name := range []string{"multi_read", "lsp_batch", "detect_project", "orient_project", "web_fetch", "web_search", "web_content", "source_check"} {
+		_, _, err := engine.Dispatch(t.Context(), name, nil)
+		if err == nil || err.Error() != "unknown tool: "+name {
+			t.Errorf("removed name %s returned %v", name, err)
+		}
 	}
 }

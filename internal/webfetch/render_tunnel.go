@@ -57,7 +57,7 @@ func forwardProxyTunnel(ctx context.Context, params proxyTunnelParams) {
 	defer stop()
 	activity := &tunnelActivity{connections: [2]net.Conn{upstream, downstream}, idle: idle}
 	activity.touch()
-	done := make(chan error, 2)
+	done := make(chan struct{}, 2)
 	// Both copies stop when either side closes or the request is canceled.
 	go proxyTunnelCopy(done, upstream, activeTunnelReader{io.MultiReader(buffered, downstream), activity}, budget)
 	go proxyTunnelCopy(done, downstream, activeTunnelReader{upstream, activity}, budget)

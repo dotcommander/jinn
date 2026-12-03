@@ -157,6 +157,38 @@ func TestLSP_References_Returns3Locations(t *testing.T) {
 	}
 }
 
+func TestLSPReferencesJSONWindows(t *testing.T) {
+	t.Parallel()
+	e, dir := testEngine(t)
+	writeLSPFile(t, dir, "src.go")
+	output, err := e.lspQueryWithLauncher(t.Context(), lspArgs(
+		"action", "references", "format", "json", "path", "src.go",
+		"line", 1, "character", 1,
+	), newMockLauncher(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		References []struct {
+			Path      string
+			Line      int
+			StartLine int `json:"start_line"`
+			EndLine   int `json:"end_line"`
+		}
+		Total int
+	}
+	if err := json.Unmarshal([]byte(output), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Total != 3 || len(got.References) != 3 {
+		t.Fatalf("unexpected references: %s", output)
+	}
+	window := got.References[1]
+	if window.Path != "ref1.go" || window.Line != 11 || window.StartLine != 9 || window.EndLine != 13 {
+		t.Fatalf("unexpected read window: %+v", window)
+	}
+}
+
 func TestLSP_Hover_ReturnsMarkdown(t *testing.T) {
 	t.Parallel()
 	e, dir := testEngine(t)

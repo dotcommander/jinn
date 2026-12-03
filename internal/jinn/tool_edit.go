@@ -178,6 +178,9 @@ func (e *Engine) loadEditTarget(path, oldText string) (resolved string, data []b
 }
 
 func (e *Engine) editFile(args map[string]interface{}) (*ToolResult, error) {
+	if _, ok := args["target_ref"]; ok {
+		return e.editFileSpan(args)
+	}
 	path, _ := args["path"].(string)
 	oldText, _ := args["old_text"].(string)
 	newText, _ := args["new_text"].(string)

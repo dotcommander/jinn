@@ -17,7 +17,7 @@ func TestMultiReadHappyPath(t *testing.T) {
 	writeTestFile(t, dir, "b.txt", "bravo\n")
 	writeTestFile(t, dir, "c.txt", "charlie\n")
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "a.txt"},
 		map[string]interface{}{"path": "b.txt"},
 		map[string]interface{}{"path": "c.txt"},
@@ -60,11 +60,11 @@ func TestMultiReadRegisteredShellSpill(t *testing.T) {
 	capture.Close()
 	t.Cleanup(func() { _ = os.Remove(spill) })
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": spill},
 	}))
 	if err != nil {
-		t.Fatalf("multi_read registered spill: %v", err)
+		t.Fatalf("batch read registered spill: %v", err)
 	}
 	var decoded multiReadResult
 	if err := json.Unmarshal([]byte(result.Text), &decoded); err != nil {
@@ -90,12 +90,12 @@ func TestMultiReadRejectsReplacedRegisteredShellSpill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "good.txt"},
 		map[string]interface{}{"path": spill},
 	}))
 	if err != nil {
-		t.Fatalf("multi_read partial result: %v", err)
+		t.Fatalf("batch read partial result: %v", err)
 	}
 	var decoded multiReadResult
 	if err := json.Unmarshal([]byte(result.Text), &decoded); err != nil {
@@ -115,7 +115,7 @@ func TestMultiReadEmptyFile(t *testing.T) {
 	e, dir := testEngine(t)
 	writeTestFile(t, dir, "empty.txt", "")
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "empty.txt"},
 	}))
 	if err != nil {
@@ -144,7 +144,7 @@ func TestMultiReadMixedSuccess(t *testing.T) {
 	writeTestFile(t, dir, "good1.txt", "content1\n")
 	writeTestFile(t, dir, "good2.txt", "content2\n")
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "good1.txt"},
 		map[string]interface{}{"path": "good2.txt"},
 		map[string]interface{}{"path": "nonexistent.txt"},
@@ -180,7 +180,7 @@ func TestMultiReadAllFail(t *testing.T) {
 	t.Parallel()
 	e, _ := testEngine(t)
 
-	_, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	_, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "no1.txt"},
 		map[string]interface{}{"path": "no2.txt"},
 		map[string]interface{}{"path": "no3.txt"},
@@ -206,7 +206,7 @@ func TestMultiReadWindowing(t *testing.T) {
 	}
 	writeTestFile(t, dir, "windowed.txt", b.String())
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "windowed.txt", "start_line": float64(10), "end_line": float64(20)},
 	}))
 	if err != nil {
@@ -240,7 +240,7 @@ func TestMultiReadCap(t *testing.T) {
 		files[i] = map[string]interface{}{"path": fmt.Sprintf("file%d.txt", i)}
 	}
 
-	_, _, err := e.Dispatch(context.Background(), "multi_read", args("files", files))
+	_, _, err := e.Dispatch(context.Background(), "read_file", args("files", files))
 	if err == nil {
 		t.Fatal("expected error for >20 files")
 	}
@@ -267,7 +267,7 @@ func TestMultiReadBinaryFile(t *testing.T) {
 	// Write binary content with null bytes.
 	writeTestFile(t, dir, "bin.dat", "hello\x00world\x00binary")
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "text.txt"},
 		map[string]interface{}{"path": "bin.dat"},
 	}))
@@ -304,7 +304,7 @@ func TestMultiReadTruncation(t *testing.T) {
 	}
 	writeTestFile(t, dir, "big.txt", b.String())
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "big.txt"},
 	}))
 	if err != nil {
@@ -343,7 +343,7 @@ func TestMultiReadDuplicatePaths(t *testing.T) {
 	}
 	writeTestFile(t, dir, "dup.txt", b.String())
 
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "dup.txt", "start_line": float64(1), "end_line": float64(5)},
 		map[string]interface{}{"path": "dup.txt", "start_line": float64(10), "end_line": float64(15)},
 	}))
@@ -382,7 +382,7 @@ func TestMultiReadEmptyFilesArray(t *testing.T) {
 	t.Parallel()
 	e, _ := testEngine(t)
 
-	_, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{}))
+	_, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{}))
 	if err == nil {
 		t.Fatal("expected error for empty files array")
 	}

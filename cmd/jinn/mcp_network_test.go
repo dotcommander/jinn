@@ -16,11 +16,15 @@ func TestMCPNetworkProfileAllowlistAndCompressionDefaults(t *testing.T) {
 	for _, name := range enum {
 		seen[name] = true
 	}
-	if !seen["web_fetch"] || !seen["web_search"] {
-		t.Fatalf("network enum = %v", enum)
+	for _, name := range []string{"web", "read_file", "lsp_query", "project"} {
+		if !seen[name] {
+			t.Errorf("network enum omitted %q: %v", name, enum)
+		}
 	}
-	if seen["write_file"] || seen["run_shell"] || seen["memory"] {
-		t.Fatalf("network enum leaked non-read-only tool: %v", enum)
+	for _, name := range []string{"write_file", "run_shell", "memory", "web_fetch", "multi_read", "lsp_batch"} {
+		if seen[name] {
+			t.Errorf("network enum leaked %q: %v", name, enum)
+		}
 	}
 	compress := properties["compress"].(map[string]any)
 	if _, ok := compress["default"]; ok {
@@ -36,13 +40,20 @@ func TestMCPNetworkProfileAllowlistAndCompressionDefaults(t *testing.T) {
 		want     bool
 	}{
 		{tool: "read_file", want: true},
-		{tool: "web_fetch", want: false},
-		{tool: "web_search", want: false},
-		{tool: "web_fetch", explicit: &trueValue, want: true},
+		{tool: "web", want: false},
+		{tool: "web", explicit: &trueValue, want: true},
 		{tool: "read_file", explicit: &falseValue, want: false},
 	} {
 		if got := mcpCallCompressionEnabled(test.tool, test.explicit); got != test.want {
 			t.Errorf("compression(%q, %v) = %t, want %t", test.tool, test.explicit, got, test.want)
+		}
+	}
+
+	readOnlySchema := mcpCallInputSchemaForProfile(mcpProfileReadOnly)
+	readOnlyTools := readOnlySchema["properties"].(map[string]any)["tool"].(map[string]any)["enum"].([]string)
+	for _, name := range readOnlyTools {
+		if name == "web" {
+			t.Fatal("read-only MCP exposes web")
 		}
 	}
 

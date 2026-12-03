@@ -25,6 +25,9 @@ const (
 // Render returns a compact signature for name and its JSON Schema input.
 // Malformed and unsupported schema constructs deliberately fall back to json.
 func Render(name string, schema map[string]any) string {
+	if alternatives := renderObjectAlternatives(name, schema); alternatives != "" {
+		return alternatives
+	}
 	if hasComposition(schema) {
 		return renderName(name) + "(" + signatureJSON + ")"
 	}
@@ -66,6 +69,38 @@ func Render(name string, schema map[string]any) string {
 		parts = append(parts, "...:"+signatureJSON)
 	}
 	return renderName(name) + "(" + strings.Join(parts, ",") + ")"
+}
+
+// renderObjectAlternatives renders closed object shapes whose shared field
+// constraints live in the root. Other compositions retain the json fallback.
+func renderObjectAlternatives(name string, schema map[string]any) string {
+	branches, ok := schema["oneOf"].([]any)
+	if !ok || len(branches) == 0 || schema["type"] != schemaTypeObject {
+		return ""
+	}
+	root, _ := schema["properties"].(map[string]any)
+	parts := make([]string, 0, len(branches))
+	for _, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok || hasComposition(branch) || branch["type"] != schemaTypeObject {
+			return ""
+		}
+		fields, ok := branch["properties"].(map[string]any)
+		if !ok {
+			return ""
+		}
+		properties := make(map[string]any, len(fields))
+		for field, value := range fields {
+			constraint, _ := value.(map[string]any)
+			if len(constraint) == 0 {
+				value = root[field]
+			}
+			properties[field] = value
+		}
+		shape := map[string]any{"type": schemaTypeObject, "properties": properties, "required": branch["required"], "additionalProperties": branch["additionalProperties"]}
+		parts = append(parts, Render(name, shape))
+	}
+	return strings.Join(parts, " | ")
 }
 
 func requiredNames(value any) ([]string, bool) {

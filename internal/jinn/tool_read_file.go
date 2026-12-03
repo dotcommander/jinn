@@ -20,6 +20,10 @@ func (e *Engine) readFile(args map[string]interface{}) (*ToolResult, error) {
 		return nil, statErr
 	}
 
+	// Ranged text reads sniff the buffered stream and scan the file in one pass.
+	if _, ranged := args["ranges"]; ranged {
+		return e.readTextFile(resolved, args)
+	}
 	// Image detection: single source of truth in detectIsImage.
 	detected, isImage := e.detectIsImage(resolved, resolved)
 	if isImage {
@@ -85,29 +89,38 @@ func (e *Engine) readTextFile(resolved string, args map[string]interface{}) (*To
 		text += result.ByteHint
 	}
 
-	// Wrap in ToolResult with truncation metadata when applicable.
-	if result.Truncated {
-		nextCall := readNextCall(args, result.NextLine)
-		meta := map[string]any{
-			"truncation": truncationInfo{
-				Truncated:   true,
-				TotalLines:  result.TotalLines,
-				OutputLines: result.OutputLines,
-				NextCall:    nextCall,
-				NextOffset:  result.NextOffset,
-				NextColumn:  result.NextColumn,
-			},
-		}
-		if nextCall != nil {
-			meta["next_call"] = nextCall
-		}
-		return withChecksum(&ToolResult{
-			Text: text,
-			Meta: meta,
-		}, surface), nil
+	out := &ToolResult{Text: text, Meta: map[string]any{}}
+	if result.Excerpts != nil {
+		out.Meta["excerpts"] = result.Excerpts
 	}
+	if len(result.Refs) > 0 {
+		out.Meta["span_refs"] = result.Refs
+	}
+	if result.Truncated {
+		trunc := result.truncation(args)
+		out.Meta["truncation"] = *trunc
+		if trunc.NextCall != nil {
+			out.Meta["next_call"] = trunc.NextCall
+		}
+	}
+	if len(out.Meta) == 0 {
+		out.Meta = nil
+	}
+	return withChecksum(out, surface), nil
+}
 
-	return withChecksum(textResult(text), surface), nil
+func wantsSpanRefs(args map[string]any) bool {
+	refs, _ := args["include_span_refs"].(bool)
+	return refs
+}
+
+func (r *readContentResult) truncation(args map[string]any) *truncationInfo {
+	next := r.NextCall
+	if next == nil {
+		next = readNextCall(args, r.NextLine)
+	}
+	return &truncationInfo{Truncated: true, TotalLines: r.TotalLines, OutputLines: r.OutputLines,
+		NextCall: next, NextOffset: r.NextOffset, NextColumn: r.NextColumn}
 }
 
 func readNextCall(args map[string]interface{}, nextLine int) *NextCall {
@@ -123,7 +136,7 @@ func readNextCall(args map[string]interface{}, nextLine int) *NextCall {
 		}
 		arguments["end_line"] = endLine
 	}
-	for _, key := range []string{"line_numbers", "truncate"} {
+	for _, key := range []string{"line_numbers", "truncate", "include_span_refs"} {
 		if value, ok := args[key]; ok {
 			arguments[key] = value
 		}

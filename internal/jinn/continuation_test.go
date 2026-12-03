@@ -103,7 +103,7 @@ func TestMultiReadReturnsNextCalls(t *testing.T) {
 	}
 	var decoded multiReadResult
 	if err := json.Unmarshal([]byte(result.Text), &decoded); err != nil {
-		t.Fatalf("decode multi_read: %v", err)
+		t.Fatalf("decode batch read: %v", err)
 	}
 	if len(decoded.NextCalls) != 1 || decoded.NextCalls[0].Tool != "read_file" {
 		t.Fatalf("next_calls = %#v", decoded.NextCalls)
@@ -112,8 +112,8 @@ func TestMultiReadReturnsNextCalls(t *testing.T) {
 
 func TestReadExplicitWindowContinuation(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"read_file", "multi_read"} {
-		t.Run(tool, func(t *testing.T) {
+	for _, shape := range []string{"single", "batch"} {
+		t.Run(shape, func(t *testing.T) {
 			t.Parallel()
 			engine := New(t.TempDir(), "test")
 			t.Cleanup(func() { _ = engine.Close() })
@@ -122,7 +122,7 @@ func TestReadExplicitWindowContinuation(t *testing.T) {
 			}
 			args := map[string]interface{}{"path": "window.txt", "start_line": float64(2), "end_line": float64(3), "line_numbers": false}
 			var next *NextCall
-			if tool == "read_file" {
+			if shape == "single" {
 				result, err := engine.readFile(args)
 				if err != nil {
 					t.Fatal(err)

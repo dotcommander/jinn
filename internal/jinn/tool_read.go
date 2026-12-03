@@ -15,6 +15,9 @@ const (
 // readContentResult holds the output of readFileContent.
 // The caller is responsible for wrapping this into a ToolResult.
 type readContentResult struct {
+	Excerpts    []readExcerpt // non-nil for ranged reads
+	Refs        []selectionRef
+	NextCall    *NextCall
 	Content     string // processed, line-numbered (and possibly truncated) text
 	TotalLines  int    // total lines in the source file
 	OutputLines int    // lines actually included in Content
@@ -34,7 +37,7 @@ type readContentResult struct {
 func (e *Engine) readFileContent(resolved string, args map[string]interface{}, needChecksum bool) (*readContentResult, error) {
 	// Hash only when the caller or args actually need the digest; the
 	// line scan still runs to produce TotalLines and cursor offsets.
-	return e.readTextWindow(resolved, args, needChecksum || checksumRequested(args))
+	return e.readTextWindow(resolved, args, needChecksum || checksumRequested(args) || wantsSpanRefs(args), readMaxBytes)
 }
 
 // statForRead stats resolved and verifies it is a readable, regular file

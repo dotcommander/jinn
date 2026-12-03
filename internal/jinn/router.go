@@ -165,7 +165,7 @@ func RouteToolsForMode(req RouteRequest, mode ShellMode) (RouteResponse, error) 
 			match.Signature = toolschema.Render(c.tool.Function.Name, c.tool.Function.Parameters)
 		}
 		if req.IncludeCall {
-			match.Call = routeCallTemplate(c.tool)
+			match.Call = routeCallTemplate(c.tool, need)
 		}
 		resp.Matches = append(resp.Matches, match)
 	}
@@ -236,7 +236,6 @@ func scoreRouteCandidate(tool schemaTool, descriptor toolDescriptor, queryTokens
 	c.score += weightedOverlap(queryTokens, enumTokens, 4, &c.reasonParts, "enum values")
 	c.score += weightedOverlap(queryTokens, featureTokens, 3, &c.reasonParts, "features")
 	c.score += intentBoost(fn.Name, queryTokens, queryLower, &c.reasonParts)
-	c.score += cardinalityBoost(fn.Name, queryLower, &c.reasonParts)
 	return c
 }
 
@@ -402,54 +401,34 @@ type intentRule struct {
 }
 
 var intentRules = []intentRule{
-	{"read_file", []string{"read", "open", "show", "cat"}, []string{"file", "files"}, 7},
-	{"multi_read", []string{"read", "open", "show", "cat"}, []string{"file", "files"}, 7},
+	{"read_file", []string{"read", "open", "cat"}, []string{"file", "source", "content", "code"}, 13},
+	{"read_file", []string{"show"}, []string{"content", "source", "code"}, 13},
 	{"search_files", []string{"search", "grep", "find text", "look", "text"}, []string{"repo", "file", "files", "code", "codebase"}, 11},
 	{"find_files", []string{"find", "locate", "glob"}, []string{"file", "filename", "path"}, 7},
 	{"apply_patch", []string{"patch", "apply patch"}, nil, 12},
 	{"run_shell", []string{"test", "build", "command", "shell", "run", "exec"}, nil, 8},
 	{"lsp_query", []string{"rename", "symbol", "definition", "reference", "diagnostic", "hover"}, nil, 10},
-	{"lsp_batch", []string{"batch", "multiple", "several"}, []string{"lsp", "symbol", "definition", "reference", "diagnostic", "hover"}, 12},
+	{"lsp_query", []string{"batch", "multiple", "several"}, []string{"lsp", "symbol", "definition", "reference", "diagnostic", "hover"}, 12},
 	{"search_replace", []string{"replace", "regex", "rename"}, []string{"across", "bulk", "many", "repo", "files"}, 8},
 	{"list_dir", []string{"list", "directory", "dir", "folder"}, nil, 8},
 	{"stat_file", []string{"stat", "metadata", "size", "encoding"}, nil, 8},
 	{"write_file", []string{"write", "save", "create"}, []string{"file"}, 7},
 	{"edit_file", []string{"edit", "fix", "modify", "typo", "correct"}, []string{"line", "text", "typo"}, 8},
 	{"edit_file", []string{"replace"}, []string{"single", "one", "exact"}, 12},
+	{"edit_file", []string{"copy", "insert", "replace", "edit"}, []string{"span", "selection", "target_ref", "source_ref"}, 12},
 	{"multi_edit", []string{"edit", "change", "modify"}, []string{"multiple", "many", "several", "across", "batch", "files"}, 12},
 	{"diff_files", []string{"compare", "difference", "differ"}, nil, 9},
 	{"undo", []string{"undo", "revert", "rollback", "roll back", "restore", "snapshot"}, nil, 11},
-	{"detect_project", []string{"framework", "language", "linter", "stack", "project type", "build tool"}, nil, 8},
-}
-
-func cardinalityBoost(name, query string, reasons *[]string) int {
-	readIntent := (strings.Contains(query, "read") || strings.Contains(query, "content")) &&
-		!strings.Contains(query, "without read")
-	if !readIntent {
-		return 0
-	}
-	switch name {
-	case "read_file":
-		if strings.Contains(query, "a file") || strings.Contains(query, "one file") || strings.Contains(query, "single file") ||
-			(strings.Contains(query, " file") && !strings.Contains(query, " files")) {
-			*reasons = append(*reasons, "single-item intent")
-			return 6
-		}
-	case "multi_read":
-		for _, phrase := range []string{" files", "multiple", "several", "many", "batch", "two ", "three ", "four ", "five ", "six "} {
-			if strings.Contains(query, phrase) {
-				*reasons = append(*reasons, "batch intent")
-				return 6
-			}
-		}
-	}
-	return 0
+	{"project", []string{"entrypoint", "entry point", "orient", "where to start", "trace a feature"}, nil, 12},
+	{"change_proposal", []string{"proposal", "propose", "checked change", "isolated change"}, nil, 12},
+	{"project", []string{"framework", "language", "linter", "stack", "project type", "build tool"}, nil, 8},
+	{"web", []string{"web", "internet", "url", "snapshot", "source check", "public source"}, nil, 13},
 }
 
 func intentBoost(name string, query map[string]bool, lower string, reasons *[]string) int {
 	has := func(words ...string) bool {
 		for _, w := range words {
-			if query[singularize(w)] || strings.Contains(lower, w) {
+			if query[singularize(w)] || (strings.Contains(w, " ") && strings.Contains(lower, w)) {
 				return true
 			}
 		}

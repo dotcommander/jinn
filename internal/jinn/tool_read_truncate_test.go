@@ -318,7 +318,7 @@ func TestMultiRead_TruncateSmart(t *testing.T) {
 
 	var mr multiReadResult
 	if err := json.Unmarshal([]byte(result.Text), &mr); err != nil {
-		t.Fatalf("parse multi_read JSON: %v", err)
+		t.Fatalf("parse batch read JSON: %v", err)
 	}
 
 	if _, ok := mr.Files["a.go"]; !ok {

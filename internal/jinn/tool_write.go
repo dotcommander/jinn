@@ -260,6 +260,12 @@ type mutationPublicationObservation struct {
 }
 
 func (e *Engine) snapshotAndPublish(op string, write preparedWrite, observation *mutationPublicationObservation, staged *stagedFileWrite) (string, error) {
+	return e.snapshotAndPublishChecked(op, write, observation, staged, nil)
+}
+
+// snapshotAndPublishChecked also validates any read-only inputs immediately
+// before publication, while the caller still holds all participating locks.
+func (e *Engine) snapshotAndPublishChecked(op string, write preparedWrite, observation *mutationPublicationObservation, staged *stagedFileWrite, checkInputs func() error) (string, error) {
 	resolved, displayPath, preContent, content := write.resolved, write.path, write.preContent, write.updated
 	transition := snapshotTransition{preContent: preContent, expectedAfter: []byte(content), expectedExists: true, correlation: write.correlation}
 	if observation != nil {
@@ -273,6 +279,11 @@ func (e *Engine) snapshotAndPublish(op string, write preparedWrite, observation 
 		e.snapshotPreparedHook()
 	}
 	recheck := func() error {
+		if checkInputs != nil {
+			if inputErr := checkInputs(); inputErr != nil {
+				return inputErr
+			}
+		}
 		return e.verifyPreflightState(resolved, preContent, preContent != nil)
 	}
 	var mutated bool

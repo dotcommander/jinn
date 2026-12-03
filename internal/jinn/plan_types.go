@@ -40,9 +40,29 @@ type PlanNode struct {
 // PlanOp has exactly one of Shell or Tool set. It mirrors Request{Tool,Args}
 // (schema.go), not a flat {tool,...rest} shape.
 type PlanOp struct {
-	Shell string         `json:"shell,omitempty"`
-	Tool  string         `json:"tool,omitempty"`
-	Args  map[string]any `json:"args,omitempty"`
+	Shell string            `json:"shell,omitempty"`
+	Tool  string            `json:"tool,omitempty"`
+	Args  map[string]any    `json:"args,omitempty"`
+	From  *PlanResultInput  `json:"from,omitempty"`
+	Bind  map[string]string `json:"bind,omitempty"`
+}
+
+// PlanResultInput selects JSON from a successful operation in the latest
+// completed execution of another node. Each expands an array in source order.
+type PlanResultInput struct {
+	Node     string `json:"node"`
+	Op       int    `json:"op"`
+	Path     string `json:"path,omitempty"`
+	Each     bool   `json:"each,omitempty"`
+	MaxItems int    `json:"max_items,omitempty"`
+}
+
+// PlanBindingSelection makes bounded fan-out visible in the transcript.
+type PlanBindingSelection struct {
+	Command   int  `json:"command"`
+	Total     int  `json:"total"`
+	Selected  int  `json:"selected"`
+	Truncated bool `json:"truncated"`
 }
 
 // PlanEdge selects the next plan node when its condition matches.
@@ -113,9 +133,10 @@ type PlanOpResult struct {
 
 // PlanNodeResult records one node and its operation outcomes.
 type PlanNodeResult struct {
-	NodeID string         `json:"node_id"`
-	Depth  int            `json:"depth"`
-	Ops    []PlanOpResult `json:"ops"`
+	NodeID   string                 `json:"node_id"`
+	Depth    int                    `json:"depth"`
+	Ops      []PlanOpResult         `json:"ops"`
+	Bindings []PlanBindingSelection `json:"bindings,omitempty"`
 }
 
 // ExpectFailure describes a node whose expect condition did not hold.

@@ -22,10 +22,10 @@ func ParseSearchRequest(args map[string]any) (SearchRequest, error) {
 		return SearchRequest{}, err
 	}
 	if strings.TrimSpace(query) != "" && len(queries) > 0 {
-		return SearchRequest{}, newCodedError(errors.New("web_search: 'query' and 'queries' are mutually exclusive"), ErrorCodeInvalidArgument, "pass either a single query or a queries batch, not both")
+		return SearchRequest{}, newCodedError(errors.New("web action search: 'query' and 'queries' are mutually exclusive"), ErrorCodeInvalidArgument, "pass either a single query or a queries batch, not both")
 	}
 	if strings.TrimSpace(query) == "" && len(queries) == 0 {
-		return SearchRequest{}, newCodedError(errors.New("web_search: 'query' or 'queries' is required"), ErrorCodeInvalidArgument, `valid shape: {"query":"search terms"} or {"queries":["a","b"]}`)
+		return SearchRequest{}, newCodedError(errors.New("web action search: 'query' or 'queries' is required"), ErrorCodeInvalidArgument, `valid shape: {"query":"search terms"} or {"queries":["a","b"]}`)
 	}
 	providers, err := stringSliceSearchArg(args, "providers")
 	if err != nil {
@@ -119,7 +119,7 @@ func intSearchArg(args map[string]any, name string, defaultValue int) (int, erro
 			return int(parsed), nil
 		}
 	}
-	return 0, newCodedError(fmt.Errorf("web_search: '%s' must be an integer", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an integer value", name))
+	return 0, newCodedError(fmt.Errorf("web action search: '%s' must be an integer", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an integer value", name))
 }
 
 func stringSearchArg(args map[string]any, name, defaultValue string) (string, error) {
@@ -129,7 +129,7 @@ func stringSearchArg(args map[string]any, name, defaultValue string) (string, er
 	}
 	text, ok := value.(string)
 	if !ok {
-		return "", newCodedError(fmt.Errorf("web_search: '%s' must be a string", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to a string value", name))
+		return "", newCodedError(fmt.Errorf("web action search: '%s' must be a string", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to a string value", name))
 	}
 	return strings.TrimSpace(text), nil
 }
@@ -141,7 +141,7 @@ func boolSearchArg(args map[string]any, name string, defaultValue bool) (bool, e
 	}
 	boolean, ok := value.(bool)
 	if !ok {
-		return false, newCodedError(fmt.Errorf("web_search: '%s' must be a boolean", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to true or false", name))
+		return false, newCodedError(fmt.Errorf("web action search: '%s' must be a boolean", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to true or false", name))
 	}
 	return boolean, nil
 }
@@ -159,12 +159,12 @@ func stringSliceSearchArg(args map[string]any, name string) ([]string, error) {
 		for i, item := range values {
 			text, ok := item.(string)
 			if !ok {
-				return nil, newCodedError(fmt.Errorf("web_search: '%s' must contain only strings", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an array of domain strings", name))
+				return nil, newCodedError(fmt.Errorf("web action search: '%s' must contain only strings", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an array of domain strings", name))
 			}
 			result[i] = text
 		}
 		return result, nil
 	default:
-		return nil, newCodedError(fmt.Errorf("web_search: '%s' must be an array", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an array of domain strings", name))
+		return nil, newCodedError(fmt.Errorf("web action search: '%s' must be an array", name), ErrorCodeInvalidArgument, fmt.Sprintf("set '%s' to an array of domain strings", name))
 	}
 }

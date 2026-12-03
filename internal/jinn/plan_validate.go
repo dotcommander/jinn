@@ -83,6 +83,9 @@ func validatePlan(plan *PlanTree) error {
 	// Check edges target known nodes and tier rules.
 	for ni := range plan.Nodes {
 		n := &plan.Nodes[ni]
+		if err := validatePlanBindings(plan, n); err != nil {
+			return err
+		}
 		for ei := range n.Edges {
 			e := &n.Edges[ei]
 			// validateCondition compiles Regex/Extract once here so per-op
@@ -131,7 +134,7 @@ func validatePlanOp(op PlanOp) error {
 		if !ok {
 			return fmt.Errorf("unknown tool: %s", op.Tool)
 		}
-		if descriptor.routeRisk == toolRouteRiskNetwork {
+		if descriptor.routeRisk == toolRouteRiskNetwork || op.Tool == "change_proposal" {
 			return fmt.Errorf("tool %s is not permitted in run_plan", op.Tool)
 		}
 	}

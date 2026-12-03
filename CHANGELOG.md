@@ -7,6 +7,12 @@ and jinn adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-03
+
+- The catalog now has 20 tools. Batch reads use `read_file`, batch symbol queries use `lsp_query`, and project and web operations use `project` and `web` with an `action`.
+- Read several line ranges at once, then replace or copy the exact selection. Jinn checks that the files still match what you read.
+- Find relevant code with `project` orientation, pass results between `run_plan` steps, and use `change_proposal` to check edits in an isolated workspace before applying them.
+
 ## [0.19.0] - 2026-12-03
 
 ### Added
@@ -537,7 +543,8 @@ and jinn adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--schema` flag to emit tool definitions
 - `--version` flag with ldflags and VCS fallback
 
-[Unreleased]: https://github.com/dotcommander/jinn/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/dotcommander/jinn/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/dotcommander/jinn/compare/v0.19.0...v0.20.0
 [0.17.2]: https://github.com/dotcommander/jinn/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/dotcommander/jinn/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/dotcommander/jinn/compare/v0.16.1...v0.17.0

@@ -40,24 +40,19 @@ The check matches on path segments, so `src/.env` and `deploy/.env.staging` are 
 
 ## Mutation Preconditions and Locking
 
-Mutation tools require an authoritative precondition: `if_checksum` (or an
-`if_checksums` map) for an existing target and `if_absent:true` for creation.
+To replace an existing file, supply its full-file SHA-256 in `if_checksum` (or in the batch tool’s `if_checksums` map). To create a file, supply `if_absent:true`. For a span edit, `target_ref` carries the destination checksum. A copy also verifies the checksum in `source_ref`.
 SHA-256-keyed cross-process locks are held from the authoritative read through
 durable snapshot creation, fsync, and atomic rename.
 
 ```bash
 # Step 1: Read the file and obtain its checksum
-echo '{"tool":"read_file","args":{"path":"config.yaml"}}' | jinn
+echo '{"tool":"read_file","args":{"path":"config.yaml","include_checksum":true}}' | jinn
 
 # Step 2: Edit using that checksum
 echo '{"tool":"edit_file","args":{"path":"config.yaml","old_text":"port: 8080","new_text":"port: 9090","if_checksum":"<sha256>"}}' | jinn
 ```
 
-If another process modifies `config.yaml` between steps 1 and 2:
-
-```json
-{"ok": false, "error": "file modified since last read (mtime changed). Re-read before writing: config.yaml"}
-```
+If `config.yaml` changes between those calls, the checksum comparison fails with `error_code: "stale_file"`. A stale span reference also supplies `meta.next_call` to refresh the affected window. [Reference-based edits](tool-reference.md#edit_file)
 
 Creation must instead state `"if_absent":true`. A stale precondition leaves the
 target bytes unchanged.
@@ -120,9 +115,9 @@ Pipelines return the maximum risk of any component (`cmd1 | cmd2` inherits the h
 
 ## Public web boundary
 
-`web_fetch` and `web_search` are explicitly classified as `network`, not read-only. They accept only HTTP(S) targets, reject embedded URL credentials, and block private/link-local/loopback destinations while revalidating redirect hops by default. `JINN_WEB_ALLOW_PRIVATE_NETWORKS=true` is a process-start escape hatch for controlled local tests; do not set it for general agents.
+`web` is classified as `network`. Its `fetch`, `search`, and URL-based `check` actions can make public-network requests. Its `content` action reads saved snapshots. Network requests accept only HTTP(S) targets, reject embedded URL credentials, and block private/link-local/loopback destinations while revalidating redirect hops by default. `JINN_WEB_ALLOW_PRIVATE_NETWORKS=true` is a process-start escape hatch for controlled local tests; do not set it for general agents.
 
-`run_plan` rejects both web tools before any node executes, including nested plans and nodes marked `mutates:true`. MCP discovery exposes the compact `jinn_route` and `ask_user_question` surface; the `read-only` profile keeps web unavailable, while the `network` profile adds `jinn_call` and makes public-web calls available through its non-mutating allowlist.
+`run_plan` rejects `web` before any node executes, including nested plans and nodes marked `mutates:true`. MCP discovery exposes the compact `jinn_route` and `ask_user_question` surface; the `read-only` profile keeps web unavailable, while the `network` profile adds `jinn_call` and makes public-web calls available through its non-mutating allowlist.
 
 Network-profile `jinn_call` is read-only, non-destructive, and open-world;
 web requests leave the machine and may consume provider quota. MCP HTTP limits

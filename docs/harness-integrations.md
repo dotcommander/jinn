@@ -2,7 +2,7 @@
 
 If you run an agent harness — Claude Code, Codex CLI, pi, or your own loop — you already have a tool executor. jinn does not compete with your harness's built-in read/edit/shell tools. It fills the gaps harnesses leave open:
 
-- **Semantic code queries without an MCP server.** [`lsp_query`](tool-reference.md#lsp_query) answers one question; [`lsp_batch`](tool-reference.md#lsp_batch) amortizes startup across up to 20 questions. No daemon or long-lived server entry is required.
+- **Semantic code queries without an MCP server.** [`lsp_query`](tool-reference.md#lsp_query) answers one question or accepts a `queries` array to share startup across up to 20 questions. No daemon or long-lived server entry is required.
 - **Risk classification without execution.** `run_shell` with `dry_run: true` classifies a command as `safe`/`caution`/`dangerous` and returns without running it — exactly the signal a permission hook needs.
 - **Memory that can expire.** Markdown memory files grow forever. jinn's [`memory`](tool-reference.md#memory) tool is a project-scoped SQLite store with `kind`, `pin`, `expires_in`, and `gc`.
 - **A uniform tool layer for the rest of your fleet.** Subagents, cron jobs, and cheap worker models don't inherit your harness's tooling. jinn gives any model that can emit JSON the same sandboxed surface.
@@ -11,7 +11,7 @@ Pick your depth:
 
 | Depth | Mechanism | Best for |
 | :--- | :--- | :--- |
-| One-shot calls | `echo '{...}' \| jinn` from the harness's shell tool | `lsp_batch`, `memory`, `detect_project` from inside a session |
+| One-shot calls | `echo '{...}' \| jinn` from the harness's shell tool | `lsp_query`, `memory`, `project` from inside a session |
 | Permission hook | `run_shell` + `dry_run` risk classifier | semantic guard on shell commands |
 | MCP broker | `jinn --mcp` → `jinn_route` | tool discovery at minimal context cost |
 | Full executor | `--schema` + one subprocess per call | custom loops, subagent fleets, worker models |
@@ -25,7 +25,7 @@ Claude Code's own Read/Edit/Bash already run behind its permission system — yo
 Finding references with grep is a heuristic; a language server is ground truth. jinn makes it a one-liner Claude can run from the Bash tool, with no MCP server configured:
 
 ```bash
-echo '{"tool":"lsp_query","args":{"action":"references","path":"internal/jinn/engine.go","line":42,"character":10}}' | jinn
+echo '{"tool":"lsp_query","args":{"action":"references","path":"internal/jinn/engine.go","symbol":"Dispatch"}}' | jinn
 ```
 
 The server binary (`gopls`, `rust-analyzer`, `typescript-language-server`, …) is auto-selected from the file extension; if it's missing, the error response includes a `suggestion` with the install command.
@@ -40,18 +40,26 @@ echo '{"tool":"lsp_query","args":{"action":"references","path":"<file>","line":N
 
 ### A risk-aware PreToolUse hook
 
-Claude Code's permission rules are pattern-based; jinn's classifier is semantic. `dry_run: true` returns the `risk` field without executing, so a hook can escalate dangerous commands to a confirmation prompt:
+The hook enables sandboxed shell mode for one dry-run classification. It asks for confirmation when Jinn reports a dangerous command or the classification fails.
 
 ```bash
 #!/usr/bin/env bash
 # ~/.claude/hooks/jinn-risk-guard.sh
-input=$(cat)
-cmd=$(echo "$input" | jq -r '.tool_input.command // empty')
+set -o pipefail
+cmd=$(jq -r '.tool_input.command // empty')
 [ -z "$cmd" ] && exit 0
-risk=$(jq -n --arg c "$cmd" '{tool:"run_shell",args:{command:$c,dry_run:true}}' | jinn | jq -r '.risk // "safe"')
-if [ "$risk" = "dangerous" ]; then
-  jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:"jinn classified this command as dangerous"}}'
+
+if risk=$(jq -nc --arg cmd "$cmd" '{tool:"run_shell",args:{command:$cmd,dry_run:true}}' |
+  jinn --shell-mode=sandboxed | jq -er 'select(.ok == true) | .risk'); then
+  case "$risk" in
+    safe|caution) exit 0 ;;
+    dangerous) reason="Jinn classified this command as dangerous." ;;
+    *) reason="Jinn returned an unknown risk level." ;;
+  esac
+else
+  reason="Jinn could not classify this command."
 fi
+jq -n --arg reason "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
 exit 0
 ```
 
@@ -181,7 +189,7 @@ inside a temporary directory and verifies two cold routing choices plus an
 unrelated negative control. See
 [MCP smoke tests](mcp-smoke-test.md#jcode-discoverability-smoke-provider-backed).
 
-For public-web work, use a distinct network-profile server entry. It still has the compact MCP tools plus `jinn_call`; `jinn_call` permits only the local read-only allowlist plus `web_fetch` and `web_search`; it never permits shell or mutation.
+For public-web work, use a distinct network-profile server entry. It still has the compact MCP tools plus `jinn_call`; `jinn_call` permits only the local read-only allowlist plus `web` with `action:"fetch"`, `"search"`, `"content"`, or `"check"`; it never permits shell or mutation.
 
 These web requests leave the machine and may consume provider quota.
 

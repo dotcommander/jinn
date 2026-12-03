@@ -60,21 +60,19 @@ phases:
 
   - name: Dispatch
     kind: Execute
-    description: "validate the registry/schema contract, then route registered names to explicit handlers"
+    description: "validate the schema, then invoke the handler owned by the catalog entry"
     stages:
       - fork:
           gate: "tool name"
           branches:
             - { condition: "run_shell", label: "runShell", subtitle: "opt-in sandbox or unsafe · 300s max · risk classify", wide: true }
             - { condition: "run_plan", label: "runPlan", subtitle: "condition-gated plan tree · mutation authorization stays invocation-specific", wide: true }
-            - { condition: "web_fetch", label: "webService", subtitle: "lazy public-network service · URL/redirect guard · cache/render/providers", wide: true }
-            - { condition: "web_search", label: "webService", subtitle: "lazy public-network service · URL/redirect guard · cache/render/providers", wide: true }
-            - { condition: "web_content", label: "webService", subtitle: "durable snapshot retrieval · never refetches", wide: true }
-            - { condition: "source_check", label: "webService", subtitle: "lexical term evidence · explicit sources only", wide: true }
-            - { condition: "read_file", label: "readFile", subtitle: "50 MB guard · windowed lines · exact continuation" }
-            - { condition: "multi_read", label: "multiRead", subtitle: "batch ≤20 files · partial success · continuations", wide: true }
+            - { condition: "web", label: "webService", subtitle: "fetch · search · snapshots · lexical checks · URL/redirect guard", wide: true }
+            - { condition: "project", label: "projectTool", subtitle: "detect stack or orient to source and tests" }
+            - { condition: "change_proposal", label: "changeProposal", subtitle: "capture, check and publish existing-file replacements" }
+            - { condition: "read_file", label: "readFile", subtitle: "one path or ≤20 files · ranges · references · partial success" }
             - { condition: "write_file", label: "writeFile", subtitle: "stale check → atomic write → rename" }
-            - { condition: "edit_file", label: "editFile", subtitle: "exact match · fuzzy fallback · atomic write" }
+            - { condition: "edit_file", label: "editFile", subtitle: "exact match or verified spans · byte copies · atomic write" }
             - { condition: "multi_edit", label: "multiEdit", subtitle: "validate-all-then-apply-all batch", wide: true }
             - { condition: "apply_patch", label: "applyPatch", subtitle: "Codex-style patch · add/delete/update" }
             - { condition: "diff_files", label: "diffFiles", subtitle: "unified diff between two files" }
@@ -84,11 +82,9 @@ phases:
             - { condition: "list_dir", label: "listDir", subtitle: "bounded walk · stable offset · continuation" }
             - { condition: "find_files", label: "findFiles", subtitle: "native bounded walker · offset continuation" }
             - { condition: "list_tools", label: "listTools", subtitle: "registry-backed capability metadata" }
-            - { condition: "detect_project", label: "detectProject", subtitle: "language · framework · build/test/lint" }
             - { condition: "memory", label: "memoryTool", subtitle: "save · recall · list · forget · per-project scope" }
             - { condition: "undo", label: "undoTool", subtitle: "list · preview · restore · clear" }
-            - { condition: "lsp_query", label: "lspQuery", subtitle: "8 language servers · symbol auto-detect", wide: true }
-            - { condition: "lsp_batch", label: "lspBatch", subtitle: "≤20 queries · one startup per server type", wide: true }
+            - { condition: "lsp_query", label: "lspQuery", subtitle: "one query or ≤20 queries · shared server sessions", wide: true }
       - fork:
           gate: "edit match count"
           branches:

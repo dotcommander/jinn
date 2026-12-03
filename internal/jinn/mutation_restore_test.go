@@ -275,8 +275,7 @@ func TestMutationRestore_CancellationAfterLockWait(t *testing.T) {
 	select {
 	case err := <-done:
 		close(release)
-		<-holderDone
-		t.Fatalf("restore escaped held lock: %v", err)
+		t.Fatalf("restore escaped held lock: %v (lock holder returned %v)", err, <-holderDone)
 	default:
 	}
 	close(release)

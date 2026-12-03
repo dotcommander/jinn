@@ -227,7 +227,7 @@ func TestTokenEfficiency_MultiRead_PerFileCompression(t *testing.T) {
 	// Parse result JSON to verify per-file truncation metadata
 	var mr multiReadResult
 	if err := json.Unmarshal([]byte(result.Text), &mr); err != nil {
-		t.Fatalf("unmarshal multi_read result: %v", err)
+		t.Fatalf("unmarshal batch read result: %v", err)
 	}
 
 	// Both large files should have truncation info
@@ -443,8 +443,7 @@ func TestTokenEfficiency_ListTools_OutputSize(t *testing.T) {
 	}
 
 	tokens := estimateTokens(result.Text)
-	// Budget raised when web_content/source_check joined the four network
-	// tools; the list grows with each registered tool by design.
+	// Keep default discovery compact as capabilities change.
 	if tokens > 550 {
 		t.Errorf("list_tools output is %.0f tokens, expected < 550", tokens)
 	}

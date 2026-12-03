@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Bounds for the web_fetch view/probe modes.
+// Bounds for the web action fetch view/probe modes.
 const (
 	maxMustContainTerms  = 8
 	maxMustContainChars  = 500

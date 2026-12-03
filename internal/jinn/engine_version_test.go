@@ -87,12 +87,12 @@ func TestDispatch_DetectProject(t *testing.T) {
 	t.Parallel()
 	e, dir := testEngine(t)
 	writeTestFile(t, dir, "go.mod", "module example.com/test\n\ngo 1.21\n")
-	result, _, err := e.Dispatch(context.Background(), "detect_project", args())
+	result, _, err := e.Dispatch(context.Background(), "project", args("action", "detect"))
 	if err != nil {
-		t.Fatalf("detect_project: %v", err)
+		t.Fatalf("project detect: %v", err)
 	}
 	if result.Text == "" {
-		t.Error("detect_project result should not be empty")
+		t.Error("project detect result should not be empty")
 	}
 }
 

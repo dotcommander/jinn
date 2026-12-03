@@ -68,10 +68,10 @@ func (s *Service) SourceCheck(ctx context.Context, req SourceCheckRequest) (Sour
 	}
 	total := len(req.URLs) + len(req.SnapshotIDs)
 	if total == 0 {
-		return SourceCheckResponse{}, newCodedError(errors.New("source_check requires at least one URL or snapshot id"), ErrorCodeInvalidArgument, "pass urls or snapshot_ids to check")
+		return SourceCheckResponse{}, newCodedError(errors.New("web check requires at least one URL or snapshot id"), ErrorCodeInvalidArgument, "pass urls or snapshot_ids to check")
 	}
 	if total > maxSourceCheckSources {
-		return SourceCheckResponse{}, newCodedError(fmt.Errorf("source_check accepts at most %d sources per call", maxSourceCheckSources), ErrorCodeInvalidArgument, "split the sources across calls")
+		return SourceCheckResponse{}, newCodedError(fmt.Errorf("web check accepts at most %d sources per call", maxSourceCheckSources), ErrorCodeInvalidArgument, "split the sources across calls")
 	}
 	resp := SourceCheckResponse{Claim: strings.TrimSpace(req.Claim)}
 	for _, rawURL := range req.URLs {
@@ -85,21 +85,21 @@ func (s *Service) SourceCheck(ctx context.Context, req SourceCheckRequest) (Sour
 
 func validateSourceTerms(terms []string) ([]string, error) {
 	if len(terms) == 0 {
-		return nil, newCodedError(errors.New("source_check requires at least one term"), ErrorCodeInvalidArgument, "pass terms to check for")
+		return nil, newCodedError(errors.New("web check requires at least one term"), ErrorCodeInvalidArgument, "pass terms to check for")
 	}
 	clean := make([]string, 0, len(terms))
 	for _, term := range terms {
 		trimmed := strings.TrimSpace(term)
 		if trimmed == "" {
-			return nil, newCodedError(errors.New("source_check: a term is empty"), ErrorCodeInvalidArgument, "provide non-empty terms")
+			return nil, newCodedError(errors.New("web check: a term is empty"), ErrorCodeInvalidArgument, "provide non-empty terms")
 		}
 		if len([]rune(trimmed)) > maxMustContainChars {
-			return nil, newCodedError(fmt.Errorf("source_check: a term is longer than %d chars", maxMustContainChars), ErrorCodeInvalidArgument, "shorten the term")
+			return nil, newCodedError(fmt.Errorf("web check: a term is longer than %d chars", maxMustContainChars), ErrorCodeInvalidArgument, "shorten the term")
 		}
 		clean = append(clean, trimmed)
 	}
 	if len(clean) > maxMustContainTerms {
-		return nil, newCodedError(fmt.Errorf("source_check: at most %d terms per call", maxMustContainTerms), ErrorCodeInvalidArgument, "split the terms across calls")
+		return nil, newCodedError(fmt.Errorf("web check: at most %d terms per call", maxMustContainTerms), ErrorCodeInvalidArgument, "split the terms across calls")
 	}
 	return clean, nil
 }

@@ -38,7 +38,7 @@ func (c *lspClient) definition(absPath string, line, char int, engine *Engine) (
 	return renderLocationsRooted(locs, engine, 2)
 }
 
-func (c *lspClient) references(absPath string, line, char int, engine *Engine) (string, error) {
+func (c *lspClient) references(absPath string, line, char int, engine *Engine, asJSON bool) (string, error) {
 	type refParams struct {
 		TextDocument map[string]string `json:"textDocument"`
 		Position     map[string]any    `json:"position"`
@@ -52,12 +52,17 @@ func (c *lspClient) references(absPath string, line, char int, engine *Engine) (
 	if err != nil {
 		return "", err
 	}
-	if empty {
-		return "no references found", nil
-	}
 	var locs []lspLocation
-	if unmarshalErr := json.Unmarshal(raw, &locs); unmarshalErr != nil || len(locs) == 0 {
-		return "no references found", nil //nolint:nilerr // malformed (non-null) reply or empty array means no references, not a tool error
+	if !empty {
+		if parseErr := json.Unmarshal(raw, &locs); parseErr != nil {
+			if asJSON {
+				return "", fmt.Errorf("parse LSP references: %w", parseErr)
+			}
+			return "no references found", nil
+		}
+	}
+	if len(locs) == 0 && !asJSON {
+		return "no references found", nil
 	}
 	const refCap = 100
 	truncated := len(locs) > refCap
@@ -66,6 +71,9 @@ func (c *lspClient) references(absPath string, line, char int, engine *Engine) (
 		locs = locs[:refCap]
 	}
 
+	if asJSON {
+		return referenceWindowsJSON(locs, engine, total)
+	}
 	result, err := renderLocationsRooted(locs, engine, 1)
 	if err != nil {
 		return "", err

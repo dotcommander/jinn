@@ -91,14 +91,15 @@ func (e *Engine) lspQuery(ctx context.Context, args map[string]interface{}) (str
 // lspRequest is the validated, resolved form of an lsp_query invocation,
 // produced by parseLSPArgs and consumed by the client-dispatch phase.
 type lspRequest struct {
-	action  string
-	absPath string
-	ext     string
-	argv    []string
-	line    int
-	char    int
-	symbol  string
-	newName string
+	action         string
+	absPath        string
+	ext            string
+	argv           []string
+	line           int
+	char           int
+	symbol         string
+	newName        string
+	jsonReferences bool
 }
 
 // parseLSPArgs validates the raw args, resolves the path, picks the LSP server,
@@ -110,6 +111,10 @@ func (e *Engine) parseLSPArgs(args map[string]interface{}, resolveBinary ...bool
 	char := intArg(args, "character", 0)
 	symbol, _ := args["symbol"].(string)
 	newName, _ := args["new_name"].(string)
+	format, _ := args["format"].(string)
+	if format == "json" && action != "references" {
+		return lspRequest{}, errors.New("lsp_query: format json requires action references")
+	}
 
 	if action == "" {
 		return lspRequest{}, &ErrWithSuggestion{
@@ -163,14 +168,15 @@ func (e *Engine) parseLSPArgs(args map[string]interface{}, resolveBinary ...bool
 	}
 
 	return lspRequest{
-		action:  action,
-		absPath: absPath,
-		ext:     ext,
-		argv:    argv,
-		line:    line,
-		char:    char,
-		symbol:  symbol,
-		newName: newName,
+		action:         action,
+		absPath:        absPath,
+		ext:            ext,
+		argv:           argv,
+		line:           line,
+		char:           char,
+		symbol:         symbol,
+		newName:        newName,
+		jsonReferences: format == "json",
 	}, nil
 }
 
@@ -227,7 +233,7 @@ func (e *Engine) dispatchLSPAction(client *lspClient, req lspRequest) (string, e
 	case "definition":
 		return client.definition(req.absPath, req.line, req.char, e)
 	case "references":
-		return client.references(req.absPath, req.line, req.char, e)
+		return client.references(req.absPath, req.line, req.char, e, req.jsonReferences)
 	case "hover":
 		return client.hover(req.absPath, req.line, req.char)
 	case "symbols":

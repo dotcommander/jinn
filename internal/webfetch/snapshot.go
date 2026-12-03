@@ -18,7 +18,7 @@ import (
 
 // Durable result snapshots (slice 1): opt-in, immutable copies of search
 // results or fetched documents that a later call can read verbatim via
-// web_content — without refetching. Snapshots live privately outside the
+// web action content — without refetching. Snapshots live privately outside the
 // workspace, independent of the URL-document cache, and are bounded by
 // entry count, aggregate bytes, per-entry bytes, and TTL. A namespace
 // organizes data only; it is not authentication.

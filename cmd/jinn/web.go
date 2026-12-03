@@ -104,7 +104,7 @@ func runWebFetch(ctx context.Context, args []string) error {
 	startLineByte := flags.Int("start-line-byte", 0, "UTF-8 byte offset within start-line")
 	cacheTTL := flags.String("cache-ttl", "", "reader cache TTL")
 	cacheDir := flags.String("cache-dir", "", "reader cache directory")
-	persistSnapshot := flags.Bool("persist-snapshot", false, "store the fetched document as a durable snapshot for web_content")
+	persistSnapshot := flags.Bool("persist-snapshot", false, "store the fetched document as a durable snapshot for web action content")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		flags.SetOutput(os.Stdout)
 		flags.PrintDefaults()
@@ -160,7 +160,7 @@ func runWebSearch(ctx context.Context, args []string) error {
 	startDate := flags.String("start-published-date", "", "RFC3339 or YYYY-MM-DD lower bound")
 	highlights := flags.Bool("include-highlights", false, "request provider highlights")
 	highlightSentences := flags.Int("highlight-sentences", 0, "number of highlight sentences")
-	persistSnapshot := flags.Bool("persist-snapshot", false, "store the search results as a durable snapshot for web_content")
+	persistSnapshot := flags.Bool("persist-snapshot", false, "store the search results as a durable snapshot for web action content")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		flags.SetOutput(os.Stdout)
 		flags.PrintDefaults()

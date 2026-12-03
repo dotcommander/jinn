@@ -42,3 +42,24 @@ func TestRootCompositionFallsBack(t *testing.T) {
 		})
 	}
 }
+
+func TestClosedObjectAlternativesUseSharedConstraints(t *testing.T) {
+	t.Parallel()
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action": map[string]any{"type": "string", "enum": []any{"fetch", "search"}},
+			"url":    map[string]any{"type": "string"},
+			"query":  map[string]any{"type": "string"},
+		},
+		"oneOf": []any{
+			map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string", "enum": []any{"fetch"}}, "url": map[string]any{}}, "required": []any{"action", "url"}, "additionalProperties": false},
+			map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string", "enum": []any{"search"}}, "query": map[string]any{}}, "required": []any{"action", "query"}, "additionalProperties": false},
+		},
+		"additionalProperties": false,
+	}
+	want := "web(action:enum(fetch),url:string) | web(action:enum(search),query:string)"
+	if got := Render("web", schema); got != want {
+		t.Fatalf("Render() = %q, want %q", got, want)
+	}
+}

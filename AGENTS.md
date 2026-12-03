@@ -113,12 +113,12 @@ Truncated reads append a hint with the remainder file path so you can continue f
 
 ---
 
-## multi_read — batch file reads
+## read_file — batch file reads
 
-Read multiple files in a single call. Returns JSON with `files` (path→content), `errors` (path→error detail), and `truncation` (path→metadata) maps. Partial success: individual failures go to `errors` without failing the entire call. Use when you need 2+ files at once.
+Pass a `files` array to `read_file` to read multiple files in a single call. Use exactly one of `path` or `files`. Returns JSON with `files` (path→content), `errors` (path→error detail), and `truncation` (path→metadata) maps. Partial success: individual failures go to `errors` without failing the entire call. Use when you need 2+ files at once.
 
 ```
-echo '{"tool":"multi_read","args":{"files":[{"path":"a.go"},{"path":"b.go"}]}}' | jinn
+echo '{"tool":"read_file","args":{"files":[{"path":"a.go"},{"path":"b.go"}]}}' | jinn
 ```
 
 Per-file windowing via `start_line`/`end_line`/`tail` on each entry. Max 20 files per call.
@@ -219,7 +219,7 @@ echo '{"tool":"memory","args":{"action":"forget","key":"last_branch"}}' | jinn
 
 ## lsp_query — language server semantic queries
 
-`lsp_query` auto-selects a language server from the file extension and runs one semantic query. The server is started, used, and torn down in a single call (10s timeout).
+`lsp_query` auto-selects a language server from the file extension. Supply one query at the top level or a `queries` array of 1–20 query objects. Batch results preserve input order and report per-item failures. Queries sharing a server reuse one initialized session. Single calls have a 10s timeout; each batch server group has a per-query timeout budget capped at two minutes.
 
 ### Supported file extensions
 
@@ -411,13 +411,15 @@ nested `run_plan` calls. Exhausting it stops the walk with
 
 ### Mutation gating
 
-Nodes without `mutates: true` (Phase 1) are read-only: only `safe`-risk shell commands and read-only tools are permitted. The fixed file/search allowlist is (`read_file`, `multi_read`, `list_dir`, `search_files`, `find_files`, `stat_file`, `lsp_query`), with `memory` actions `recall`/`list` and `undo` actions `list`/`preview` also allowed. Any non-safe shell or mutating action is blocked.
+Nodes without `mutates: true` (Phase 1) are read-only: only `safe`-risk shell commands and read-only tools are permitted. The fixed file/search allowlist is (`read_file`, `list_dir`, `search_files`, `find_files`, `stat_file`, `lsp_query`), with `project` action `orient`, `memory` actions `recall`/`list` and `undo` actions `list`/`preview` also allowed. Any non-safe shell or mutating action is blocked.
 
 Nodes with `mutates: true` (Phase 2) allow mutations under a risk gate:
 - `caution`-risk operations execute normally.
 - `dangerous`-risk operations require **both** `plan.force: true` **and** `node.force: true`. If either is missing, the op is blocked and the run stops with `stopped_reason: "mutation_blocked"`. Nested plans inherit the parent's remaining depth and dangerous-mutation authority, so a child `force` field cannot elevate an unforced parent.
 
-`web_fetch` and `web_search` are public-network tools and are rejected from all `run_plan` phases, including `mutates:true` and nested plans.
+`web` is classified as a network tool and is rejected from all `run_plan` phases, including `mutates:true` and nested plans.
+
+`project` action `detect` is excluded from Phase 1. `lsp_query` accepts one query or a `queries` array of up to 20 items.
 
 Use Jinn's network MCP profile for read-only public-web requests. Such requests
 leave the machine and may consume provider quota.

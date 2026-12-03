@@ -1,22 +1,38 @@
 # Tool Reference
 
-jinn exposes 23 tools by default, or 24 when started with
+Jinn exposes 19 tools by default, or 20 when started with
 `--shell-mode=sandboxed` or `--shell-mode=unsafe`. The protocol accepts exactly
 one JSON object of at most 16 MiB and rejects duplicate keys, trailing values,
 unknown fields, invalid types, and unknown tool arguments.
 
 ```bash
-echo '{"tool":"read_file","args":{"path":"main.go"}}' | jinn
+echo '{"tool":"read_file","args":{"path":"cmd/jinn/main.go"}}' | jinn
 ```
 
-Every text tool returns `{"ok": true, "result": "..."}` on success or `{"ok": false, "error": "..."}` on failure. Tools can also attach structured `content` and `meta` fields for images, checksums, truncation, diffs, and other machine-readable details.
+Check `ok` first. A successful response can contain text in `result`, typed blocks in `content`, or structured fields in `meta`. For example, a ranged read returns its text in `meta.excerpts[].text`. A failure carries `error` and can include a recovery request.
+
+| To find | Go to |
+| --- | --- |
+| Response fields and error handling | [Response envelope](#response-envelope) |
+| Single-file reads, batch reads, guarded edits, and undo | [File operations](#file-operations) |
+| Paths, text matches, and file metadata | [Search and discovery](#search-and-discovery) |
+| Shell modes and conditional execution | [Shell execution](#shell-execution) |
+| Project orientation, memory, routing, and MCP profiles | [Meta tools](#meta-tools) |
+| Definitions, references, and diagnostics | [Language server](#language-server) |
+| Fetching, searching, and checking public sources | [Public web tools](#public-web-tools) |
+
+For a runnable introduction, follow the [read, edit, and undo walkthrough](getting-started.md#edit-the-second-of-two-identical-lines).
 
 ## Public web tools
 
-### web_fetch
+### web
+
+Choose `action:"fetch"`, `"search"`, `"content"`, or `"check"`. Each action accepts the arguments documented below. The one-shot CLI and the network MCP profile expose this tool. The read-only MCP profile and `run_plan` exclude it.
+
+#### Fetch a page
 
 ```bash
-echo '{"tool":"web_fetch","args":{"url":"https://example.com","reader":"defuddle"}}' | jinn
+echo '{"tool":"web","args":{"action":"fetch","url":"https://example.com","reader":"defuddle"}}' | jinn
 ```
 
 | Argument | Type | Default | Meaning |
@@ -31,14 +47,14 @@ echo '{"tool":"web_fetch","args":{"url":"https://example.com","reader":"defuddle
 | `start_line_byte` | integer | `0` | UTF-8 byte offset within `start_line`. |
 | `max_bytes` | integer | `0` | Maximum projected UTF-8 bytes; zero is unlimited. |
 | `max_lines` | integer | `0` | Maximum projected lines; zero is unlimited. |
-| `persist_snapshot` | bool | `false` | Store the fetched document for later `web_content` retrieval; meta carries `snapshot` and `outcome`. |
+| `persist_snapshot` | bool | `false` | Store the fetched document for later `web` retrieval with `action:"content"`; meta carries `snapshot` and `outcome`. |
 
 The text result is projected document content. Metadata uses snake case for document fields plus `format`, `truncated`, `truncated_by`, `total_bytes`, `output_bytes`, `total_lines`, `output_lines`, `max_bytes`, `max_lines`, `start_line`, `start_line_byte`, `next_start_line`, and `next_start_line_byte`. To continue a capped page, pass both next cursor fields as the corresponding start fields; zero for both next fields indicates EOF. Byte offsets refer to the selected projection and must be UTF-8 boundaries. Private/local addresses and redirect hops are denied unless `JINN_WEB_ALLOW_PRIVATE_NETWORKS=true` is intentionally set at process start.
 
-### web_search
+#### Search public sources
 
 ```bash
-echo '{"tool":"web_search","args":{"query":"Go release notes","max_results":5}}' | jinn
+echo '{"tool":"web","args":{"action":"search","query":"Go release notes","max_results":5}}' | jinn
 ```
 
 | Argument | Type | Default | Meaning |
@@ -53,14 +69,14 @@ echo '{"tool":"web_search","args":{"query":"Go release notes","max_results":5}}'
 | `queries` | string array | omitted | Bounded batch (max 5); mutually exclusive with `query`. |
 | `providers` | string array | omitted | Explicit ordered subset of the configured chain. |
 | `workflow` | string | `results` | `results` or `extractive_summary` (deterministic cited digest). |
-| `persist_snapshot` | bool | `false` | Store results for later `web_content`; meta carries `snapshot`. |
+| `persist_snapshot` | bool | `false` | Store results for later `web` calls with `action:"content"`; meta carries `snapshot`. |
 
 Search uses Brave by default (`BRAVE_API_KEY`), Exa (`EXA_API_KEY`), Tavily (`TAVILY_API_KEY`), or keyless SearXNG; `JINN_WEB_SEARCH_PROVIDER` names an ordered fallback chain, and each fallback reports its reason and routing category (`unsupported`, `transient`, `quota`, `network`, `invalid_response`, `empty`). `max_results` sizes one provider request; it is not multi-page provider pagination. Its text is compact JSON with `query` and `results`; metadata contains `provider` and `count`.
 
-### web_content
+#### Read saved content
 
 ```bash
-echo '{"tool":"web_content","args":{"snapshot_id":"<id from persist_snapshot>"}}' | jinn
+echo '{"tool":"web","args":{"action":"content","snapshot_id":"<id from persist_snapshot>"}}' | jinn
 ```
 
 | Argument | Type | Default | Meaning |
@@ -75,10 +91,10 @@ echo '{"tool":"web_content","args":{"snapshot_id":"<id from persist_snapshot>"}}
 
 Snapshots are immutable and never refetch; unknown, expired, and malformed ids produce distinct `snapshot_not_found`, `snapshot_expired`, and `snapshot_invalid` errors. Default retention is 24h, max 50 snapshots/64MiB; `JINN_WEB_SNAPSHOT_DIR` overrides the store directory.
 
-### source_check
+#### Check terms in sources
 
 ```bash
-echo '{"tool":"source_check","args":{"urls":["https://example.com/docs"],"terms":["streaming","rate limit"]}}' | jinn
+echo '{"tool":"web","args":{"action":"check","urls":["https://example.com/docs"],"terms":["streaming","rate limit"]}}' | jinn
 ```
 
 | Argument | Type | Default | Meaning |
@@ -95,8 +111,8 @@ The full response type includes optional fields that carry structured metadata:
 | Field | Type | Description |
 |-------|------|-------------|
 | `ok` | bool | `true` on success, `false` on error |
-| `result` | string | Text tool output (present when `ok: true` for text responses) |
-| `content` | array | Structured content blocks, currently used for detected images from `read_file` |
+| `result` | string | Nonempty text output. Some tools encode a JSON document in this string. |
+| `content` | array | Typed content blocks, including images and mixed text/image batch responses |
 | `meta` | object | Structured metadata such as truncation info, checksums, diffs, stdout/stderr, and compression details |
 | `error` | string | Error message (present when `ok: false`) |
 | `error_code` | string | Stable error category on structured errors |
@@ -115,45 +131,65 @@ These tools read, write, and edit files. All file paths are confined to the work
 
 ### read_file
 
-Read a file with line-numbered output.
+Use `path` for a single file or `files` for a batch of up to 20 file entries. Each form preserves its own result shape. [Batch arguments and results](#read-several-files) are documented below.
+
+Read a file with line-numbered output, using one window or multiple line ranges.
 
 ```bash
-echo '{"tool":"read_file","args":{"path":"main.go"}}' | jinn
+echo '{"tool":"read_file","args":{"path":"cmd/jinn/main.go"}}' | jinn
 ```
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `path` | string | Yes | -- | File path relative to working directory |
+| `path` | string | Unless `files` | -- | File path relative to working directory |
 | `start_line` | int | No | `1` | First line to return |
 | `end_line` | int | No | `start_line + 1999` | Last line to return |
 | `tail` | int | No | `0` (disabled) | Return last N lines. Overrides `start_line`/`end_line` |
 | `line_numbers` | bool | No | `true` | Prefix each output line with a right-justified line number. Set `false` for raw content without numbering. |
 | `truncate` | string | No | `"head"` | Strategy when windowed output exceeds the line limit: `head` (keep first N lines, paginate with `start_line`), `tail` (keep last N lines, useful for logs), `middle` (keep both ends, elide center), `none` (no line-level truncation, byte cap still applies), `smart` (brace-depth heuristic — cuts at block boundaries for C-syntax files `.go`/`.rs`/`.ts`/`.js`/`.java`/`.c`/`.cpp`/`.h`/`.hpp`/`.tsx`/`.jsx`, falls back to `head` for others). |
+| `ranges` | array | No | -- | Up to 20 objects with inclusive, 1-based `start_line` and `end_line` |
+| `include_span_refs` | bool | No | `false` | Return a byte-span reference for every fully delivered text selection |
+| `resume_byte` | int | No | -- | Absolute byte offset supplied by a ranged continuation |
 | `include_checksum` | bool | No | `false` | Include a SHA-256 checksum in `meta.sha256` |
 | `if_checksum` | string | No | -- | Skip the body when the current checksum matches this value (returns `{"unchanged":true,...}`). On `write_file`/`edit_file` the same arg is a stale-write guard instead. |
 
-**Notes:**
+**Single-window reads.** A text read normally returns numbered lines in `result`. The default window is 2,000 lines. The output byte budget is 50 KiB and the input file limit is 50 MiB. Check `meta.truncation` when paging and use `meta.next_call` when supplied. An empty text file succeeds and can supply a zero-length reference for insertion.
 
-- Files larger than 50 MB are rejected.
-- Empty text files are valid and return an empty result.
-- **PDF files** return `ok: false` with `suggestion: "convert the PDF to text first (pdftotext, pdftk, or a cloud OCR service) and read the text file"`. Content is never returned.
-- **Image files** are detected by content rather than extension — a `.png` renamed without an extension is still identified as an image. Detected images return a base64-encoded content block with the correct MIME type (`image/png`, `image/jpeg`, etc.). SVG files return `image/svg+xml`. Pass the result directly to a vision model.
-- Binary files (null byte in first 512 bytes) return `[binary file: N bytes — use stat_file for metadata or skip content reads]` as a success result (not an error).
-- Sequentially truncated output appends: `[Showing lines X-Y of Z. Use start_line=N to continue.]` and carries a digest-backed cursor in the truncation metadata (`next_offset` absolute byte offset of the next line; `next_column` bytes already consumed inside an overlong line). It also returns an exact `next_call`. Pages two readers byte-identically (concatenating `next_offset` prefixes yields the file). Tail and middle truncation omit unsafe continuations and recommend a narrower window.
-- `include_checksum:true` returns the SHA-256 required by secure mutation calls. See [Security: Mutation Preconditions](security.md#mutation-preconditions-and-locking).
+**Other file types.** Detected images return base64 data and a MIME type in `content`. Single-file reads of binary data detected by a NUL in the first 8 KiB return a text notice. PDFs return a structured error with an extraction suggestion.
+
+#### Read overlapping ranges
+
+Send all windows for a file in one `ranges` array. Use inclusive, 1-based lines. Omit the single-window options `start_line`, `end_line`, `tail`, and `truncate` at the top level.
+
+```json
+{"tool":"read_file","args":{"path":"main.go","ranges":[{"start_line":35,"end_line":45},{"start_line":41,"end_line":51},{"start_line":895,"end_line":905}],"include_span_refs":true}}
+```
+
+For a file with at least 905 lines and selections that fit on one page, the response contains two excerpts and three references.
+
+| Returned field | Meaning in this example |
+| --- | --- |
+| `meta.excerpts[0]` | Lines 35–51, with `request_indexes: [0, 1]`. Its `text` contains original line endings and no display numbering. |
+| `meta.excerpts[1]` | Lines 895–905, with `request_indexes: [2]`. Excerpts appear in file order even when the request lists ranges out of order. |
+| `meta.span_refs` | One reference for each fully delivered request, including duplicates. Select by `request_index`. |
+| `meta.sha256` | Returned when `include_checksum: true` is requested. Every span reference already includes its own whole-file `sha256`. |
+
+Adjacent ranges also merge. Each reference contains a workspace-relative `path`, `sha256`, inclusive `start_line` and `end_line`, and half-open `start_byte` and `end_byte`. The bytes include a terminating newline when present. With `include_span_refs: true`, an ordinary single-window read can also return a reference.
+
+**Continuation.** Follow `meta.next_call` until the outstanding ranges have been delivered. Its `arguments.resume_byte` can point inside a long line. A range split across pages produces no whole-range reference on either page. For a subsequent edit, request a smaller complete line window that fits the budget. A single line larger than the page budget cannot yield a full-line reference. [Run a continuation from the CLI](getting-started.md#handle-a-changed-file-or-a-partial-read)
 
 Read lines 10 through 20:
 
 ```bash
-echo '{"tool":"read_file","args":{"path":"main.go","start_line":10,"end_line":20}}' | jinn
+echo '{"tool":"read_file","args":{"path":"cmd/jinn/main.go","start_line":10,"end_line":20}}' | jinn
 ```
 
 Read the last 5 lines:
 
 ```bash
-echo '{"tool":"read_file","args":{"path":"main.go","tail":5}}' | jinn
+echo '{"tool":"read_file","args":{"path":"cmd/jinn/main.go","tail":5}}' | jinn
 ```
 
 Read with a checksum, then skip the body on the next call if the file has not changed:
@@ -163,12 +199,12 @@ echo '{"tool":"read_file","args":{"path":"go.mod","include_checksum":true}}' | j
 echo '{"tool":"read_file","args":{"path":"go.mod","if_checksum":"<sha256-from-meta>"}}' | jinn
 ```
 
-### multi_read
+#### Read several files
 
-Read multiple files in a single call.
+Pass a `files` array to read multiple files in a single `read_file` call. Use exactly one of `path` or `files`. The batch form accepts per-file arguments inside each entry.
 
 ```bash
-echo '{"tool":"multi_read","args":{"files":[{"path":"main.go"},{"path":"go.mod"}]}}' | jinn
+echo '{"tool":"read_file","args":{"files":[{"path":"cmd/jinn/main.go"},{"path":"go.mod"}]}}' | jinn
 ```
 
 **Parameters:**
@@ -187,27 +223,33 @@ Each file entry:
 | `tail` | int | No | `0` (disabled) | Return last N lines. Overrides `start_line`/`end_line` |
 | `line_numbers` | bool | No | `true` | Prefix each output line with a right-justified line number |
 | `truncate` | string | No | `"head"` | Truncation strategy: `head`, `tail`, `middle`, `none`, or `smart` (brace-depth heuristic for C-syntax files) |
+| `ranges` | array | No | -- | Up to 20 inclusive line windows with `start_line` and `end_line` |
+| `include_span_refs` | bool | No | `false` | Return references for fully delivered text selections |
+| `include_checksum` | bool | No | `false` | Include a whole-file checksum |
+| `if_checksum` | string | No | -- | Return an unchanged marker when this checksum matches |
+| `resume_byte` | int | No | -- | Absolute byte offset supplied by a ranged continuation |
 
-**Notes:**
+For a text batch, decode `result` as JSON (in jq, `.result | fromjson`). Ordinary text appears in `files[path]` and ranged text in `excerpts[path]`. Put all windows for the same path in one entry. Results are keyed by path, so repeating a path cannot give you separately addressable results.
 
-- Returns JSON with `files` (path→content), `errors` (path→error detail), `truncation` (path→metadata), and `next_calls` for any truncated file or unprocessed tail of the input batch.
-- **Partial success:** if some files fail, they appear in `errors` while successful reads still return in `files`.
-- Only returns `ok: false` if ALL files fail.
-- Binary/image files are reported in `errors` with `error_code: "binary_file"` — use `read_file` for single-image viewing.
-- Empty text files are returned in `files` with an empty string value.
-- Per-file windowing: each file entry supports independent `start_line`/`end_line`/`tail`/`truncate`.
-- Duplicate paths: last entry wins.
+| Batch field | When to use it |
+| --- | --- |
+| `span_refs[path]` | Select a fully returned window for a later edit or copy. |
+| `checksums[path]` and `unchanged[path]` | Read a requested digest or recognize a successful conditional read that omitted the body. |
+| `errors[path]` | Inspect a per-file failure while keeping successful entries. When every entry fails, the tool returns a top-level error. |
+| `truncation[path]` and `next_calls` | Continue clipped selections or the unprocessed part of a batch. Ranged text shares the 50 KiB per-file and 512 KiB batch output budgets. |
+
+A batch containing images returns `content` blocks. Decode the first text block as the batch summary, then read the image blocks in order.
 
 Read with per-file windowing:
 
 ```bash
-echo '{"tool":"multi_read","args":{"files":[{"path":"main.go","start_line":1,"end_line":10},{"path":"go.mod","tail":5}]}}' | jinn
+echo '{"tool":"read_file","args":{"files":[{"path":"cmd/jinn/main.go","start_line":1,"end_line":10},{"path":"go.mod","tail":5}]}}' | jinn
 ```
 
 Mixed success (some files missing):
 
 ```bash
-echo '{"tool":"multi_read","args":{"files":[{"path":"main.go"},{"path":"nonexistent.go"}]}}' | jinn
+echo '{"tool":"read_file","args":{"files":[{"path":"cmd/jinn/main.go"},{"path":"nonexistent.go"}]}}' | jinn
 ```
 
 ### write_file
@@ -245,7 +287,7 @@ echo '{"tool":"write_file","args":{"path":"hello.txt","content":"new content\n",
 
 ### edit_file
 
-Replace an exact text match in a file.
+Replace a unique text match or edit the exact span selected by a read.
 
 ```bash
 echo '{"tool":"edit_file","args":{"path":"main.go","old_text":"fmt.Println","new_text":"log.Println","if_checksum":"<sha256-from-read_file>"}}' | jinn
@@ -255,15 +297,18 @@ echo '{"tool":"edit_file","args":{"path":"main.go","old_text":"fmt.Println","new
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `path` | string | Yes | -- | File path relative to working directory |
-| `old_text` | string | Yes | -- | Text to find (must be unique in the file) |
-| `new_text` | string | Yes | -- | Replacement text |
+| `path` | string | For text matching | -- | File path relative to working directory |
+| `old_text` | string | For text matching | -- | Text to find, unique in the file |
+| `target_ref` | object | For span edits | -- | Reference returned by a text read with `include_span_refs:true` |
+| `new_text` | string | Unless `source_ref` is supplied | -- | Literal replacement or inserted text |
+| `source_ref` | object | No | -- | Reference supplying exact source bytes to copy |
+| `position` | string | No | `"replace"` | `replace`, `before`, or `after`, relative to `target_ref` |
 | `dry_run` | bool | No | `false` | Preview the edit as a unified diff |
 | `fuzzy_indent` | bool | No | `false` | Detect indentation at match site, re-indent `new_text` to match |
 | `show_context` | int | No | `0` | Return N surrounding lines around the edit with `*` markers on changed lines |
-| `if_checksum` | string | No | -- | SHA-256 from a previous read (`meta.sha256`). Mismatch rejects the edit with `error_code: "stale_file"` |
+| `if_checksum` | string | For applying text matches | -- | SHA-256 from a previous read. A reference-based edit takes its version guard from `target_ref`. |
 
-**Notes:**
+**Text matching.** These rules apply when the request supplies `path` and `old_text`.
 
 - `old_text` cannot be empty. An empty string produces an error with a suggestion to include the first line of the file when you need to prepend content.
 - `old_text` must match exactly once. Zero matches or multiple matches both produce an error. On multi-match, the error includes line numbers for up to 10 locations.
@@ -272,6 +317,34 @@ echo '{"tool":"edit_file","args":{"path":"main.go","old_text":"fmt.Println","new
 - jinn preserves BOM markers and CRLF line endings through the edit.
 - When both exact and fuzzy fail, the error message includes the nearest line by character overlap to help you locate the right text.
 - `dry_run` returns a unified diff with 3 lines of context.
+
+Read a selection, then preview and apply it in later CLI invocations. This targets the selected bytes even when identical text appears elsewhere:
+
+```bash
+span_ref=$(echo '{"tool":"read_file","args":{"path":"main.go","start_line":40,"end_line":45,"include_span_refs":true}}' | jinn | jq -c '.meta.span_refs[0]')
+jq -nc --argjson ref "$span_ref" '{tool:"edit_file",args:{target_ref:$ref,new_text:"replacement\n",dry_run:true}}' | jinn
+jq -nc --argjson ref "$span_ref" '{tool:"edit_file",args:{target_ref:$ref,new_text:"replacement\n"}}' | jinn
+```
+
+Copy a selection between files without transmitting its text through the edit request:
+
+```bash
+source_ref=$(echo '{"tool":"read_file","args":{"path":"source.txt","start_line":2,"end_line":4,"include_span_refs":true}}' | jinn | jq -c '.meta.span_refs[0]')
+target_ref=$(echo '{"tool":"read_file","args":{"path":"destination.txt","start_line":1,"end_line":1,"include_span_refs":true}}' | jinn | jq -c '.meta.span_refs[0]')
+jq -nc --argjson source "$source_ref" --argjson target "$target_ref" '{tool:"edit_file",args:{source_ref:$source,target_ref:$target,position:"before"}}' | jinn
+```
+
+| Placement | Destination bytes after the edit |
+| --- | --- |
+| `replace` (default) | The replacement occupies the selected span. |
+| `before` | The replacement immediately precedes the selected span. |
+| `after` | The replacement immediately follows the selected span. |
+
+Supply exactly one of `new_text` or `source_ref` with `target_ref`. Literal edits use the supplied line endings. Copies preserve source bytes, including tabs, CRLF, Unicode, and the presence or absence of a final newline. Jinn inserts no separator. Same-file copies use the original file contents.
+
+**Preview and undo.** With `dry_run: true`, the response contains a bounded destination diff. Applying a span edit writes the destination and returns its snapshot ID in `meta.undo_id`. [Undo a span edit](getting-started.md#edit-the-second-of-two-identical-lines)
+
+**Stale references.** Jinn locks the participating paths and verifies both file versions before publishing a copy. A change anywhere in either file rejects the operation with `error_code: "stale_file"`. Inspect `error` for the affected role and path, then use `meta.next_call` to read the original line window. Reconsider the edit against the refreshed text before submitting it again.
 
 Edit with context lines:
 
@@ -332,6 +405,26 @@ After losing a restore response, read its receipt through plain CLI stdio using 
 ```
 
 `meta.mutation_restore_lookup.state` reports `absent`, `reserved_incomplete`, or `found`. For `found`, read `meta.mutation_restore` for the recorded outcome. A repeated matching restore returns an error and includes that stored receipt when available.
+
+### change_proposal
+
+Prepare replacement text for existing files. Supply the SHA-256 from `read_file` with `include_checksum:true`. List every other workspace file the check needs under `inputs`, including manifests and local dependency source files. Preparation captures the current bytes, including uncommitted edits. Each call returns the proposal ID in `meta.proposal_id`; the JSON in `result` includes the manifest and per-target diffs.
+
+```json
+{"tool":"change_proposal","args":{"action":"prepare","files":[{"path":"answer.txt","if_checksum":"<sha256>","content":"42\n"}],"inputs":["expected.txt"]}}
+```
+
+Use the returned ID in later one-shot calls from the same workspace. Start the check invocation with `jinn --shell-mode=sandboxed`. Jinn materializes the captured files with their proposed contents in a fresh directory. The operating system sandbox, configured executables, and global launch policy govern the command.
+
+```json
+{"tool":"change_proposal","args":{"action":"check","proposal_id":"<id>","command":"cmp answer.txt expected.txt"}}
+{"tool":"change_proposal","args":{"action":"inspect","proposal_id":"<id>"}}
+{"tool":"change_proposal","args":{"action":"apply","proposal_id":"<id>"}}
+```
+
+Read `check.passed`, `check.exit_code`, `check.output`, and `check.manifest_sha256` in the result. A successful tool response can report a failing command. Apply requires a passing check against the same manifest. It checks every captured target and input under Jinn's target locks before publishing. A stale precondition found then leaves all targets untouched. Publication uses per-file atomic writes and native undo history. After a partial or interrupted publication, inspect the proposal and look up its `receipt_request_id` with `multi_edit_receipt` before taking further action. Repeating an applied proposal returns its saved outcome.
+
+Use `action:"discard"` with the ID to retire stored proposals. The first version accepts up to 100 explicit regular files, 5 MiB per file, and 16 MiB of combined original and proposed bytes. Checks cover the captured files and the sandbox toolchain available during that invocation. A fresh sandbox may need explicit inputs even when a command works in the full checkout.
 
 ### apply_patch
 
@@ -602,7 +695,7 @@ echo '{"tool":"run_shell","args":{"command":"go test ./..."}}' | jinn
 | `command` | string | Yes | -- | Bash command to execute |
 | `timeout` | int | No | `30` | Timeout in seconds (max 300) |
 | `dry_run` | bool | No | `false` | Print the command without executing it |
-| `force` | bool | No | `false` | Execute even when risk classification is `dangerous`. See [Security: Risk Classifier](security.md#command-risk-classifier). |
+| `force` | bool | No | `false` | Execute even when risk classification is `dangerous`. See [Security: Risk Classifier](security.md#shell-modes-and-command-risk-classifier). |
 
 **Notes:**
 
@@ -668,23 +761,47 @@ The `plan` object:
 
 ---
 
+#### Pass discovered locations into file reads
+
+A read-only node can consume JSON returned by an earlier read-only node in the same plan. This example asks the language server for references and reads a window around the first five. It returns one plan transcript.
+
+```json
+{
+  "tool": "run_plan",
+  "args": {"plan": {"root": "refs", "nodes": [
+    {"id": "refs", "commands": [
+      {"tool": "lsp_query", "args": {"action": "references", "format": "json", "path": "main.go", "symbol": "run"}}
+    ], "edges": [{"when": {"kind": "always"}, "to": "read"}]},
+    {"id": "read", "commands": [
+      {"tool": "read_file", "from": {"node": "refs", "op": 0, "path": "references", "each": true, "max_items": 5},
+       "bind": {"path": "path", "start_line": "start_line", "end_line": "end_line"}}
+    ]}
+  ]}}
+}
+```
+
+`from.op` is a zero-based executed operation index. A dotted selector traverses object keys and zero-based array indexes. With `each:true`, items retain source order, with a default and maximum of 20. A node's `bindings` records total and selected counts and truncation. With `each:false` one value is selected. For a `find_files` result, select `files` and use `"bind":{"path":""}` to pass each filename directly. Bindings can set `path` on `read_file` or `stat_file`, and `start_line` or `end_line` on `read_file`. Ordinary argument validation, workspace confinement, and the shared plan budget still apply.
+
 ## Meta Tools
 
 ### list_tools
 
-Get tool capability metadata. By default this avoids returning the full schema again.
+Discover the tools available in the current shell mode. Decode the JSON string in `result` for the tool names, feature tags, and `replay_safe` flags. To look up just the two read interfaces with batch forms, run this from any workspace with `jq` installed.
 
-```bash
-echo '{"tool":"list_tools","args":{}}' | jinn
+```sh
+printf '%s\n' '{"tool":"list_tools","args":{"names":["read_file","lsp_query"],"describe":true}}' |
+  jinn | jq -e 'if .ok then (.result | fromjson | .descriptions) else error(.error) end'
 ```
 
-**Parameters:**
+| Optional argument | Effect |
+| --- | --- |
+| `names` | Select named tools. An unknown name returns an error. |
+| `risk` | Select one class among `read_only`, `mutating`, `shell`, and `network`. |
+| `query` | Match a case-insensitive substring of a name or feature tag. |
+| `describe` | Add a short description for each match. Defaults to `false`. |
+| `include_schema` | Include the entire current-mode schema, even when the listing is filtered. Defaults to `false`. |
 
-| Name | Type | Required | Default | Description |
-|------|------|----------|---------|-------------|
-| `include_schema` | boolean | No | `false` | Also include the compact OpenAI tool schema for runtime discovery |
-
-Use `include_schema: true` only when the calling agent needs to discover schemas at runtime.
+Filters combine. With empty arguments, the response lists the full current-mode catalog. Use `jinn --schema` for the function definitions directly.
 
 ### MCP `ask_user_question`
 
@@ -912,8 +1029,8 @@ real endpoint check.
 
 `jinn --mcp-profile=network --mcp` keeps the compact `jinn_route` and
 `jinn_call` surface. `jinn_call` is read-only, non-destructive, and open-world:
-its `web_fetch`, `web_search`, and URL-based `source_check` requests leave the machine and may consume
-provider quota (`web_content` reads local snapshots only). Web output defaults to uncompressed; local read-only output
+its `web` actions `fetch`, `search`, and URL-based `check` requests leave the machine and may consume
+provider quota (`content` reads local snapshots only). Web output defaults to uncompressed; local read-only output
 keeps compression by default.
 
 ```bash
@@ -931,12 +1048,24 @@ merge in command-line order; valid JSON assignment values remain typed. Its
 successful call JSON always contains `resultType`, `content`,
 `structuredContent`, and `isError`; a tool-level error still exits zero.
 
-### detect_project
+### project
+
+Choose `action:"detect"` to identify the stack or `action:"orient"` to find likely source locations for a topic. Both actions accept an optional workspace-relative `path`, defaulting to `"."`.
+
+#### Orient to a feature
+
+```json
+{"tool":"project","args":{"action":"orient","topic":"web search","path":"."}}
+```
+
+Returns JSON in `result`. Read `entrypoints`, `implementation`, and `tests` for likely starting points, each with a workspace-relative path, inclusive line range, excerpt, file SHA-256, and match reason. `coverage` and `gaps` describe the inspected scope. The local source scan uses lexical evidence. Use a cited name or position with `lsp_query` to confirm a semantic relationship. Available through the one-shot protocol and the read-only MCP profile. `run_plan` permits `action:"orient"` in a read-only node. Its Phase 1 allowlist excludes `action:"detect"`.
+
+#### Detect the project stack
 
 Detect language, framework, and build commands from project config files.
 
 ```bash
-echo '{"tool":"detect_project","args":{"path":"."}}' | jinn
+echo '{"tool":"project","args":{"action":"detect","path":"."}}' | jinn
 ```
 
 **Parameters:**
@@ -1047,7 +1176,7 @@ echo '{"tool":"memory","args":{"action":"gc"}}' | jinn
 
 ### lsp_query
 
-Query a language server for semantic information at a source location.
+Query a language server for semantic information at one source location, or pass a `queries` array to share startup across several locations. Use one call shape at a time.
 
 ```bash
 echo '{"tool":"lsp_query","args":{"action":"hover","path":"main.go","line":12,"character":5}}' | jinn
@@ -1057,12 +1186,14 @@ echo '{"tool":"lsp_query","args":{"action":"hover","path":"main.go","line":12,"c
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `action` | string | Yes | -- | `definition`, `references`, `hover`, `symbols`, `diagnostics`, or `rename` |
-| `path` | string | Yes | -- | File path relative to working directory |
+| `action` | string | Unless `queries` | -- | `definition`, `references`, `hover`, `symbols`, `diagnostics`, or `rename` |
+| `path` | string | Unless `queries` | -- | File path relative to working directory |
 | `line` | int | Unless `symbol` | -- | 1-based line number of the symbol |
 | `character` | int | No | -- | 1-based character offset within the line |
 | `symbol` | string | No | -- | Identifier name. Supply instead of `line`/`character` and jinn resolves the declaration position from the file's document symbols (errors if the name is missing or not unique); with an explicit `line` it resolves just the column. |
 | `new_name` | string | For `rename` | -- | New identifier name. Required when `action` is `rename`. |
+
+For the batch form, `queries` is an array of 1–20 single-query objects. [Batch results and limits](#query-several-locations) are documented below.
 
 **Supported extensions and servers:**
 
@@ -1096,31 +1227,33 @@ echo '{"tool":"lsp_query","args":{"action":"hover","path":"main.go","line":12,"c
 - If the server binary is not on `PATH`, `ok: false` is returned with a `suggestion` containing the install command.
 - Path must be inside the working directory (normal path security applies).
 
-### lsp_batch
+For `action:"references"`, pass `format:"json"` to receive `references` with workspace-relative paths, one-based line/character locations, and bounded `start_line` / `end_line` windows. `total` and `truncated` describe the 100-location cap. The default is the human-readable text view.
 
-Run up to 20 semantic queries while starting each required language server only
+From the Jinn checkout with `gopls` on `PATH`, locate the definition of `main`.
+
+```bash
+echo '{"tool":"lsp_query","args":{"action":"definition","path":"cmd/jinn/main.go","symbol":"main"}}' | jinn
+```
+
+List the symbols in the engine file.
+
+```bash
+echo '{"tool":"lsp_query","args":{"action":"symbols","path":"internal/jinn/engine.go"}}' | jinn
+```
+
+#### Query several locations
+
+Pass a `queries` array in place of top-level `action` and `path`. Run up to 20 semantic queries while starting each required language server only
 once. Results preserve input order and report per-item success or structured
 failure, so one bad query does not discard the others.
 
 ```bash
-echo '{"tool":"lsp_batch","args":{"queries":[{"action":"symbols","path":"internal/jinn/engine.go"},{"action":"diagnostics","path":"main.go"}]}}' | jinn
+echo '{"tool":"lsp_query","args":{"queries":[{"action":"symbols","path":"internal/jinn/engine.go"},{"action":"symbols","path":"cmd/jinn/main.go"}]}}' | jinn
 ```
 
-Each query accepts the same fields as `lsp_query`. The JSON result contains
+Each query accepts the single-query fields documented above. Keep `action`, `path`, and position fields inside each query. The JSON result contains
 `results`, `succeeded`, `failed`, and `server_starts`; every result item contains
 its zero-based `index`, `ok`, and either `result` or `error` with
 `error_code`/`suggestion`. Queries sharing a server binary reuse one initialized
 session. The total batch budget is the per-query timeout multiplied by its group
 size, capped at two minutes.
-
-Get definition:
-
-```bash
-echo '{"tool":"lsp_query","args":{"action":"definition","path":"cmd/jinn/main.go","line":15,"character":12}}' | jinn
-```
-
-List symbols:
-
-```bash
-echo '{"tool":"lsp_query","args":{"action":"symbols","path":"internal/jinn/engine.go"}}' | jinn
-```

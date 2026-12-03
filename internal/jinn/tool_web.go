@@ -11,13 +11,6 @@ import (
 	"github.com/dotcommander/jinn/internal/webfetch"
 )
 
-const (
-	webFetchTool    = "web_fetch"
-	webSearchTool   = "web_search"
-	webContentTool  = "web_content"
-	sourceCheckTool = "source_check"
-)
-
 // webService returns the engine-owned lazy service. Service construction is
 // side-effect free; browser startup remains lazy inside the renderer.
 func (e *Engine) webService() *webfetch.Service {
@@ -29,21 +22,23 @@ func (e *Engine) webService() *webfetch.Service {
 	return e.web
 }
 
-//nolint:revive // thin router; one case per web tool
-func (e *Engine) dispatchWeb(ctx context.Context, args map[string]any, tool string) (*ToolResult, bool, error) {
-	switch tool {
-	case webFetchTool:
-		result, err := e.dispatchWebFetch(ctx, args)
-		return result, true, err
-	case webSearchTool:
-		result, err := e.dispatchWebSearch(ctx, args)
-		return result, true, err
-	case webContentTool:
+// webTool executes one action from the network-only web surface.
+func (e *Engine) webTool(ctx context.Context, args map[string]any) (*ToolResult, error) {
+	switch stringArg(args, "action") {
+	case "fetch":
+		return e.dispatchWebFetch(ctx, args)
+	case "search":
+		return e.dispatchWebSearch(ctx, args)
+	case "content":
 		return e.dispatchWebContent(args)
-	case sourceCheckTool:
+	case "check":
 		return e.dispatchSourceCheck(ctx, args)
 	default:
-		return nil, false, nil
+		return nil, &ErrWithSuggestion{
+			Err:        errors.New("web action must be fetch, search, content, or check"),
+			Suggestion: "choose an action and provide its required arguments",
+			Code:       ErrCodeInvalidArgs,
+		}
 	}
 }
 
@@ -235,16 +230,16 @@ func webContentDocumentResult(snap webfetch.Snapshot, meta map[string]any, args 
 	return &ToolResult{Text: webfetch.SanitizeText(projection.Content), Meta: meta}, nil
 }
 
-// dispatchWebContent serves web_content: verbatim retrieval of a durable
+// dispatchWebContent serves web action content: verbatim retrieval of a durable
 // snapshot (search results or a fetched document) without refetching.
-func (e *Engine) dispatchWebContent(args map[string]any) (*ToolResult, bool, error) {
+func (e *Engine) dispatchWebContent(args map[string]any) (*ToolResult, error) {
 	snapshotID := stringArg(args, "snapshot_id")
 	if snapshotID == "" {
-		return nil, true, mapWebError(webfetch.NewCodedError(errors.New("snapshot_id is required"), webfetch.ErrorCodeInvalidArgument, "pass the snapshot id from a previous persist_snapshot result"))
+		return nil, mapWebError(webfetch.NewCodedError(errors.New("snapshot_id is required"), webfetch.ErrorCodeInvalidArgument, "pass the snapshot id from a previous persist_snapshot result"))
 	}
 	snap, err := e.webService().GetSnapshot(snapshotID)
 	if err != nil {
-		return nil, true, mapWebError(err)
+		return nil, mapWebError(err)
 	}
 	meta := map[string]any{
 		"snapshot_id": snap.ID, "kind": snap.Kind, "digest": snap.Digest,
@@ -254,12 +249,12 @@ func (e *Engine) dispatchWebContent(args map[string]any) (*ToolResult, bool, err
 	switch snap.Kind {
 	case "search":
 		result, searchErr := webContentSearchResult(snap, meta, args, findText)
-		return result, true, searchErr
+		return result, searchErr
 	case "document":
 		result, docErr := webContentDocumentResult(snap, meta, args, findText)
-		return result, true, docErr
+		return result, docErr
 	default:
-		return nil, true, mapWebError(webfetch.NewCodedError(fmt.Errorf("unknown snapshot kind %q", snap.Kind), webfetch.ErrorCodeSnapshotInvalid, "re-run the search or fetch with persist_snapshot"))
+		return nil, mapWebError(webfetch.NewCodedError(fmt.Errorf("unknown snapshot kind %q", snap.Kind), webfetch.ErrorCodeSnapshotInvalid, "re-run the search or fetch with persist_snapshot"))
 	}
 }
 
@@ -282,7 +277,7 @@ func parseSnapshotItem(raw any) (int, error) {
 			return int(value), nil
 		}
 	}
-	return -1, webfetch.NewCodedError(errors.New("web_content: 'item' must be a non-negative integer"), webfetch.ErrorCodeInvalidArgument, "pass a zero-based result index")
+	return -1, webfetch.NewCodedError(errors.New("web content: 'item' must be a non-negative integer"), webfetch.ErrorCodeInvalidArgument, "pass a zero-based result index")
 }
 
 func filterSearchResultsByText(results []webfetch.SearchResult, findText string) []webfetch.SearchResult {
@@ -316,35 +311,35 @@ func findTextInContent(content, findText string) (lines []int, excerpts []string
 	return lines, excerpts
 }
 
-// dispatchSourceCheck serves source_check: lexical term evidence over an
+// dispatchSourceCheck serves web action check: lexical term evidence over an
 // explicit set of URLs or document snapshots. No semantic verdict.
-func (e *Engine) dispatchSourceCheck(ctx context.Context, args map[string]any) (*ToolResult, bool, error) {
+func (e *Engine) dispatchSourceCheck(ctx context.Context, args map[string]any) (*ToolResult, error) {
 	urls, err := optionalStringSliceArg(args, "urls")
 	if err != nil {
-		return nil, true, mapWebError(err)
+		return nil, mapWebError(err)
 	}
 	snapshotIDs, err := optionalStringSliceArg(args, "snapshot_ids")
 	if err != nil {
-		return nil, true, mapWebError(err)
+		return nil, mapWebError(err)
 	}
 	terms, err := optionalStringSliceArg(args, "terms")
 	if err != nil {
-		return nil, true, mapWebError(err)
+		return nil, mapWebError(err)
 	}
 	resp, err := e.webService().SourceCheck(ctx, webfetch.SourceCheckRequest{
 		Claim: stringArg(args, "claim"), URLs: urls, SnapshotIDs: snapshotIDs, Terms: terms,
 	})
 	if err != nil {
-		return nil, true, mapWebError(err)
+		return nil, mapWebError(err)
 	}
 	text, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
-		return nil, true, fmt.Errorf("encode source_check result: %w", marshalErr)
+		return nil, fmt.Errorf("encode web check result: %w", marshalErr)
 	}
-	return &ToolResult{Text: string(text), Meta: map[string]any{"sources": len(resp.Sources)}}, true, nil
+	return &ToolResult{Text: string(text), Meta: map[string]any{"sources": len(resp.Sources)}}, nil
 }
 
-// dispatchWebExtract serves web_fetch mode="extract": typed fields are
+// dispatchWebExtract serves web action fetch mode="extract": typed fields are
 // grounded line by line in the fetched document, returning the value
 // with its source line, or an explicit not_on_page/uncertain result.
 // The page content itself is never returned.

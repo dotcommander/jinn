@@ -29,7 +29,7 @@ const (
 	DefaultSnapshotMaxEntries    = 50
 	DefaultSnapshotMaxBytes      = 64 << 20
 	DefaultSnapshotMaxEntryBytes = 8 << 20
-	// MaxSearchQueries bounds one batched web_search call (slice 2).
+	// MaxSearchQueries bounds one batched web action search call (slice 2).
 	MaxSearchQueries = 5
 )
 
@@ -163,7 +163,7 @@ type SearchRequest struct {
 	Combine bool
 }
 
-// Search workflow values accepted by web_search.
+// Search workflow values accepted by web action search.
 const (
 	SearchWorkflowResults           = "results"
 	SearchWorkflowExtractiveSummary = "extractive_summary"

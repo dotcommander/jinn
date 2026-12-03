@@ -26,7 +26,7 @@ func TestToolCursorMetadata(t *testing.T) {
 	line, offset := 0, 0
 	var output strings.Builder
 	for range len(content) {
-		result, _, err := engine.Dispatch(context.Background(), webFetchTool, args("url", server.URL, "raw", true, "max_bytes", float64(5), "start_line", float64(line), "start_line_byte", float64(offset)))
+		result, _, err := engine.Dispatch(context.Background(), "web", args("action", "fetch", "url", server.URL, "raw", true, "max_bytes", float64(5), "start_line", float64(line), "start_line_byte", float64(offset)))
 		if err != nil {
 			t.Fatal(err)
 		}

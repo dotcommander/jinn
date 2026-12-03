@@ -40,7 +40,6 @@
                               "run_plan",
                               "run_shell",
                               "read_file",
-                              "multi_read",
                               "write_file",
                               "edit_file",
                               "multi_edit",
@@ -50,17 +49,51 @@
                               "list_dir",
                               "find_files",
                               "list_tools",
-                              "detect_project",
+                              "project",
                               "memory",
                               "undo",
                               "lsp_query",
-                              "lsp_batch",
                               "diff_files",
                               "search_replace"
                             ]
                           },
                           "args": {
                             "type": "object"
+                          },
+                          "from": {
+                            "type": "object",
+                            "description": "Select JSON from a successful earlier node operation within this plan.",
+                            "properties": {
+                              "node": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "op": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "each": {
+                                "type": "boolean"
+                              },
+                              "max_items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 20
+                              }
+                            },
+                            "required": [
+                              "node"
+                            ]
+                          },
+                          "bind": {
+                            "type": "object",
+                            "description": "Destination argument to path within the selected value. An empty path binds the selected value.",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
                           }
                         },
                         "oneOf": [
@@ -397,7 +430,6 @@
                       "enum": [
                         "run_plan",
                         "read_file",
-                        "multi_read",
                         "write_file",
                         "edit_file",
                         "multi_edit",
@@ -407,11 +439,10 @@
                         "list_dir",
                         "find_files",
                         "list_tools",
-                        "detect_project",
+                        "project",
                         "memory",
                         "undo",
                         "lsp_query",
-                        "lsp_batch",
                         "diff_files",
                         "search_replace"
                       ]
@@ -510,7 +541,7 @@
     "type": "function",
     "function": {
       "name": "read_file",
-      "description": "Read file contents with line numbers. Up to 2000 lines per call. Sequential truncation returns an exact next_call. All errors include error_code and suggestion.",
+      "description": "Read one file by path or up to 20 files through files. Each selection supports windows, ranges, checksums, images, and exact span references. Batch reads preserve per-file results, errors and continuations.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -555,23 +586,41 @@
           },
           "if_checksum": {
             "type": "string",
-            "description": "SHA-256 hex digest from a previous read_file response (meta.sha256). When set and the file's current checksum matches, returns {\"unchanged\":true,\"path\":\"...\",\"checksum\":\"...\"} instead of file content — saves tokens in build→fix→build loops. Mismatched or absent checksum falls through to a normal full read."
-          }
-        },
-        "required": [
-          "path"
-        ]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "multi_read",
-      "description": "Read 1-20 files in one call. Returns files, per-file errors, truncation metadata, and next_calls for unfinished input. Supports per-file windows.",
-      "parameters": {
-        "type": "object",
-        "properties": {
+            "description": "SHA-256 hex digest from a previous read_file response (meta.sha256). When set and the file's current checksum matches, returns {\"unchanged\":true,\"path\":\"...\",\"checksum\":\"...\"} instead of file content \u2014 saves tokens in build\u2192fix\u2192build loops. Mismatched or absent checksum falls through to a normal full read."
+          },
+          "ranges": {
+            "type": "array",
+            "description": "Up to 20 inclusive, 1-based line windows. Sorted and merged for display, with zero-based request indexes retained in excerpt metadata.",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "start_line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "end_line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "start_line",
+                "end_line"
+              ]
+            }
+          },
+          "include_span_refs": {
+            "type": "boolean",
+            "description": "Return span_refs for each fully delivered text selection, with workspace-relative path, whole-file SHA-256, half-open byte offsets, and inclusive original line bounds. Truncated selections yield no reference.",
+            "default": false
+          },
+          "resume_byte": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute byte offset for continuing an unfinished ranged selection, including a long line."
+          },
           "files": {
             "type": "array",
             "description": "List of file read requests. Each entry is an object with path and optional windowing.",
@@ -619,6 +668,39 @@
                 "if_checksum": {
                   "type": "string",
                   "description": "Return an unchanged marker when this whole-file SHA-256 matches."
+                },
+                "ranges": {
+                  "type": "array",
+                  "description": "Up to 20 inclusive, 1-based line windows. Sorted and merged for display, with zero-based request indexes retained in excerpt metadata.",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start_line": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "end_line": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "start_line",
+                      "end_line"
+                    ]
+                  }
+                },
+                "include_span_refs": {
+                  "type": "boolean",
+                  "description": "Return span_refs for each fully delivered text selection, with workspace-relative path, whole-file SHA-256, half-open byte offsets, and inclusive original line bounds. Truncated selections yield no reference.",
+                  "default": false
+                },
+                "resume_byte": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Absolute byte offset for continuing an unfinished ranged selection, including a long line."
                 }
               },
               "required": [
@@ -629,9 +711,39 @@
             "maxItems": 20
           }
         },
-        "required": [
-          "files"
-        ]
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "path": {},
+              "start_line": {},
+              "end_line": {},
+              "tail": {},
+              "line_numbers": {},
+              "truncate": {},
+              "include_checksum": {},
+              "if_checksum": {},
+              "ranges": {},
+              "include_span_refs": {},
+              "resume_byte": {}
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "files": {}
+            },
+            "required": [
+              "files"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "additionalProperties": false
       }
     }
   },
@@ -675,7 +787,7 @@
     "type": "function",
     "function": {
       "name": "edit_file",
-      "description": "Replace exact text in a file. old_text must appear exactly once. On failure, error_code indicates the cause (edit_not_found, edit_not_unique, edit_no_change, etc.). Response meta includes matchType ('exact'|'fuzzy'), fuzzyNormalized, firstChangedLine, and lastChangedLine.",
+      "description": "Edit a unique old_text match with path and if_checksum, or replace/insert at an exact target_ref from a read. Supply literal new_text or source_ref to copy verified bytes. References guard whole-file versions. Stale references return stale_file with a refresh read. Supports bounded dry_run and undo.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -689,7 +801,7 @@
           },
           "new_text": {
             "type": "string",
-            "description": "replacement text"
+            "description": "Literal replacement or inserted text. Required unless source_ref supplies the exact bytes."
           },
           "dry_run": {
             "type": "boolean",
@@ -706,13 +818,149 @@
           },
           "if_checksum": {
             "type": "string",
-            "description": "Required for existing files. SHA-256 hex digest from a previous read_file response (meta.sha256). When set, the edit is rejected with error_code=stale_file if the file's current content no longer hashes to this digest — protects against lost updates when the file changed since you read it."
+            "description": "Required for path/old_text edits. SHA-256 from read_file meta.sha256. A target_ref supplies its own whole-file version guard."
+          },
+          "target_ref": {
+            "type": "object",
+            "description": "An unchanged reference from a text read with include_span_refs:true. Byte offsets are half-open and refer to exact source bytes.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "start_byte": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end_byte": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "request_index": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "sha256",
+              "start_byte",
+              "end_byte",
+              "start_line",
+              "end_line"
+            ]
+          },
+          "source_ref": {
+            "type": "object",
+            "description": "An unchanged reference from a text read with include_span_refs:true. Byte offsets are half-open and refer to exact source bytes.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "start_byte": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end_byte": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "request_index": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "sha256",
+              "start_byte",
+              "end_byte",
+              "start_line",
+              "end_line"
+            ]
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "before",
+              "after"
+            ],
+            "default": "replace",
+            "description": "Placement relative to target_ref. Exact source bytes are inserted without an implicit separator."
           }
         },
-        "required": [
-          "path",
-          "old_text",
-          "new_text"
+        "oneOf": [
+          {
+            "properties": {
+              "path": {},
+              "old_text": {},
+              "new_text": {},
+              "dry_run": {},
+              "fuzzy_indent": {},
+              "show_context": {},
+              "if_checksum": {}
+            },
+            "required": [
+              "path",
+              "old_text",
+              "new_text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "target_ref": {},
+              "new_text": {},
+              "position": {},
+              "dry_run": {},
+              "show_context": {}
+            },
+            "required": [
+              "target_ref",
+              "new_text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "target_ref": {},
+              "source_ref": {},
+              "position": {},
+              "dry_run": {},
+              "show_context": {}
+            },
+            "required": [
+              "target_ref",
+              "source_ref"
+            ],
+            "additionalProperties": false
+          }
         ]
       }
     }
@@ -1028,16 +1276,223 @@
   {
     "type": "function",
     "function": {
-      "name": "detect_project",
-      "description": "Detect project language, framework, build tool, test command, and linter from config files.",
+      "name": "project",
+      "description": "Inspect a project: action detect identifies languages, frameworks and build commands; action orient locates entrypoints, implementation and tests for a topic with source citations.",
       "parameters": {
         "type": "object",
         "properties": {
-          "path": {
+          "action": {
             "type": "string",
-            "description": "directory to analyze (default: .)"
+            "enum": [
+              "detect",
+              "orient"
+            ]
+          },
+          "path": {},
+          "topic": {
+            "type": "string",
+            "minLength": 1
           }
-        }
+        },
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "detect"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "description": "directory to analyze (default: .)"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "orient"
+                ]
+              },
+              "topic": {},
+              "path": {
+                "type": "string",
+                "description": "Workspace directory to inspect (default .)."
+              }
+            },
+            "required": [
+              "action",
+              "topic"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "change_proposal",
+      "description": "Prepare proposed replacements with explicit check inputs, inspect, check in a disposable sandbox, apply a passing proposal, or discard. Existing files require SHA-256 preconditions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "prepare",
+              "inspect",
+              "check",
+              "apply",
+              "discard"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "if_checksum": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "content": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "if_checksum",
+                "content"
+              ]
+            },
+            "maxItems": 100
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 100
+          },
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "enum": [
+                  "prepare"
+                ]
+              },
+              "files": {},
+              "inputs": {}
+            },
+            "required": [
+              "action",
+              "files"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "action": {
+                "enum": [
+                  "inspect"
+                ]
+              },
+              "proposal_id": {}
+            },
+            "required": [
+              "action",
+              "proposal_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "action": {
+                "enum": [
+                  "check"
+                ]
+              },
+              "proposal_id": {},
+              "command": {},
+              "timeout": {}
+            },
+            "required": [
+              "action",
+              "proposal_id",
+              "command"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "action": {
+                "enum": [
+                  "apply"
+                ]
+              },
+              "proposal_id": {}
+            },
+            "required": [
+              "action",
+              "proposal_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "action": {
+                "enum": [
+                  "discard"
+                ]
+              },
+              "proposal_id": {}
+            },
+            "required": [
+              "action",
+              "proposal_id"
+            ],
+            "additionalProperties": false
+          }
+        ]
       }
     }
   },
@@ -1156,7 +1611,7 @@
     "type": "function",
     "function": {
       "name": "lsp_query",
-      "description": "Query a language server for semantic info. Supports: gopls (.go), rust-analyzer (.rs), pylsp (.py), typescript-language-server (.ts/.tsx/.js/.jsx), clangd (.c/.h/.cpp/.cc/.cxx/.hpp), jdtls (.java), lua-language-server (.lua), zls (.zig). Auto-detects from file extension.",
+      "description": "Query a language server using action and path, or submit up to 20 queries sharing server sessions. Supports definitions, references, hover, symbols, diagnostics and rename previews with partial batch results in input order.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1178,7 +1633,7 @@
           },
           "line": {
             "type": "integer",
-            "description": "1-based line number. Optional when 'symbol' is set — jinn resolves the line from the file's document symbols. Otherwise required for definition/references/hover/rename."
+            "description": "1-based line number. Optional when 'symbol' is set \u2014 jinn resolves the line from the file's document symbols. Otherwise required for definition/references/hover/rename."
           },
           "character": {
             "type": "integer",
@@ -1191,23 +1646,15 @@
           "new_name": {
             "type": "string",
             "description": "New name for the symbol. Required when action is rename."
-          }
-        },
-        "required": [
-          "action",
-          "path"
-        ]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "lsp_batch",
-      "description": "Run up to 20 semantic queries in input order, sharing one language-server session per server and preserving partial results.",
-      "parameters": {
-        "type": "object",
-        "properties": {
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "json"
+            ],
+            "description": "references can return machine-readable workspace locations and read windows in json format."
+          },
           "queries": {
             "type": "array",
             "minItems": 1,
@@ -1251,8 +1698,45 @@
             }
           }
         },
-        "required": [
-          "queries"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "definition",
+                  "references",
+                  "hover",
+                  "symbols",
+                  "diagnostics",
+                  "rename"
+                ],
+                "description": "Query type. diagnostics returns pull diagnostics; rename returns a preview of changes (does not apply them)."
+              },
+              "path": {},
+              "line": {},
+              "character": {},
+              "symbol": {},
+              "new_name": {},
+              "format": {}
+            },
+            "required": [
+              "action",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "queries": {}
+            },
+            "required": [
+              "queries"
+            ],
+            "additionalProperties": false
+          }
         ],
         "additionalProperties": false
       }
@@ -1297,7 +1781,7 @@
         "properties": {
           "pattern": {
             "type": "string",
-            "description": "Regex pattern to search for. Supports capture groups referenced as $1, $2, etc. in replacement. Default flags: multiline (m) — ^/$ match line boundaries."
+            "description": "Regex pattern to search for. Supports capture groups referenced as $1, $2, etc. in replacement. Default flags: multiline (m) \u2014 ^/$ match line boundaries."
           },
           "replacement": {
             "type": "string",
@@ -1356,11 +1840,20 @@
   {
     "type": "function",
     "function": {
-      "name": "web_fetch",
-      "description": "Fetch an http or https URL as extracted text. Private networks and unsafe redirects are blocked by default. Redirects to a different host are not followed; the target is reported so it can be fetched explicitly. With persist_snapshot, the fetched document is stored for later verbatim retrieval with web_content; the result meta carries the fetch outcome taxonomy (content, suspected_challenge, empty_extraction,).",
+      "name": "web",
+      "description": "Research public sources: action search finds URLs; fetch reads a URL; content reads a saved snapshot; check locates lexical evidence for terms in explicit sources. Public-network access requires the network profile.",
       "parameters": {
         "type": "object",
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "fetch",
+              "search",
+              "content",
+              "check"
+            ]
+          },
           "url": {
             "type": "string",
             "description": "Absolute http or https URL to fetch"
@@ -1407,18 +1900,8 @@
             "description": "Content projection",
             "default": "markdown"
           },
-          "start_line": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Zero-based line offset within the projection",
-            "default": 0
-          },
-          "start_line_byte": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "UTF-8 byte offset within start_line; resume with both next cursor fields",
-            "default": 0
-          },
+          "start_line": {},
+          "start_line_byte": {},
           "max_bytes": {
             "type": "integer",
             "minimum": 0,
@@ -1466,26 +1949,7 @@
               ]
             }
           },
-          "persist_snapshot": {
-            "type": "boolean",
-            "description": "Store the fetched document as a durable snapshot for later web_content retrieval (never refetches)",
-            "default": false
-          }
-        },
-        "required": [
-          "url"
-        ]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "web_search",
-      "description": "Search the public web with the configured Brave, Exa, Tavily, or SearXNG provider. Requires BRAVE_API_KEY, EXA_API_KEY, or TAVILY_API_KEY (SearXNG is keyless when self-hosted). When several providers are configured (JINN_WEB_SEARCH_PROVIDER as an ordered comma-separated list), the next provider is tried on error or zero results and each fallback reason and routing category is reported. Pass queries for a bounded batch (max 5) instead of query, providers for an explicit ordered provider subset, workflow extractive_summary for a deterministic cited digest, and persist_snapshot to store results for web_content.",
-      "parameters": {
-        "type": "object",
-        "properties": {
+          "persist_snapshot": {},
           "query": {
             "type": "string",
             "description": "Search terms"
@@ -1559,26 +2023,6 @@
             "description": "results (default) returns raw results; extractive_summary adds a deterministic cited digest",
             "default": "results"
           },
-          "persist_snapshot": {
-            "type": "boolean",
-            "description": "Store the search results as a durable snapshot for later web_content retrieval (never refetches)",
-            "default": false
-          }
-        },
-        "required": [
-          "query"
-        ]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "web_content",
-      "description": "Retrieve a durable snapshot (search results or fetched document) verbatim without refetching. Snapshots are created with persist_snapshot on web_search or web_fetch; unknown, expired, and malformed ids produce distinct errors.",
-      "parameters": {
-        "type": "object",
-        "properties": {
           "snapshot_id": {
             "type": "string",
             "description": "Snapshot id from a previous persist_snapshot result"
@@ -1592,45 +2036,6 @@
             "type": "string",
             "description": "Case-insensitive substring filter over stored results or document lines"
           },
-          "start_line": {
-            "type": "integer",
-            "minimum": 0,
-            "default": 0,
-            "description": "Zero-based line offset within a document snapshot"
-          },
-          "start_line_byte": {
-            "type": "integer",
-            "minimum": 0,
-            "default": 0,
-            "description": "UTF-8 byte offset within start_line"
-          },
-          "max_bytes": {
-            "type": "integer",
-            "minimum": 0,
-            "default": 0,
-            "description": "Maximum projected UTF-8 bytes; zero is unlimited"
-          },
-          "max_lines": {
-            "type": "integer",
-            "minimum": 0,
-            "default": 0,
-            "description": "Maximum projected lines; zero is unlimited"
-          }
-        },
-        "required": [
-          "snapshot_id"
-        ]
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "source_check",
-      "description": "Check lexical term evidence across up to 5 explicit URLs or document snapshots. Returns reproducible excerpts with line numbers and exact_match/normalized_match/not_found per term; partial retrieval failures are recorded per source. This tool does not make semantic true/false verdicts about a claim.",
-      "parameters": {
-        "type": "object",
-        "properties": {
           "claim": {
             "type": "string",
             "description": "Optional label for the caller's review; not verified by this tool"
@@ -1661,8 +2066,142 @@
             "description": "Terms to check verbatim (max 8)"
           }
         },
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "fetch"
+                ]
+              },
+              "url": {},
+              "raw": {},
+              "reader": {},
+              "render": {},
+              "render_wait": {},
+              "format": {},
+              "start_line": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Zero-based line offset within the projection",
+                "default": 0
+              },
+              "start_line_byte": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "UTF-8 byte offset within start_line; resume with both next cursor fields",
+                "default": 0
+              },
+              "max_bytes": {},
+              "max_lines": {},
+              "mode": {},
+              "toc": {},
+              "section": {},
+              "must_contain": {},
+              "fields": {},
+              "persist_snapshot": {
+                "type": "boolean",
+                "description": "Store the fetched document as a durable snapshot for later web_content retrieval (never refetches)",
+                "default": false
+              }
+            },
+            "required": [
+              "action",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "search"
+                ]
+              },
+              "query": {},
+              "combine": {},
+              "max_results": {},
+              "category": {},
+              "include_domains": {},
+              "start_published_date": {},
+              "include_highlights": {},
+              "highlight_sentences": {},
+              "queries": {},
+              "providers": {},
+              "workflow": {},
+              "persist_snapshot": {
+                "type": "boolean",
+                "description": "Store the search results as a durable snapshot for later web_content retrieval (never refetches)",
+                "default": false
+              }
+            },
+            "required": [
+              "action",
+              "query"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "content"
+                ]
+              },
+              "snapshot_id": {},
+              "item": {},
+              "find_text": {},
+              "start_line": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "Zero-based line offset within a document snapshot"
+              },
+              "start_line_byte": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "UTF-8 byte offset within start_line"
+              },
+              "max_bytes": {},
+              "max_lines": {}
+            },
+            "required": [
+              "action",
+              "snapshot_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "check"
+                ]
+              },
+              "claim": {},
+              "urls": {},
+              "snapshot_ids": {},
+              "terms": {}
+            },
+            "required": [
+              "action",
+              "terms"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "additionalProperties": false,
         "required": [
-          "terms"
+          "action"
         ]
       }
     }

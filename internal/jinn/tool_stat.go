@@ -62,7 +62,6 @@ func countDataLines(data []byte) int {
 	return lines
 }
 
-//nolint:revive // sampling intentionally shares the stat response construction flow.
 func (e *Engine) statFile(args map[string]interface{}) (string, error) {
 	path := strArg(args, "path")
 	resolved, err := e.checkPath(path)
@@ -87,40 +86,12 @@ func (e *Engine) statFile(args map[string]interface{}) (string, error) {
 		"modified": info.ModTime().Format(time.RFC3339Nano),
 	}
 	summary := fmt.Sprintf("type: %s\nsize: %d\nmodified: %s", fileType, info.Size(), info.ModTime().Format(time.RFC3339Nano))
-	//nolint:nestif // regular-file sampling intentionally keeps all result fields in one ownership block.
 	if info.Mode().IsRegular() {
-		rel, relErr := e.rootRelative(resolved)
-		if relErr != nil {
-			return "", relErr
+		sampleSummary, sampleErr := e.statFileSample(resolved, info, result)
+		if sampleErr != nil {
+			return "", sampleErr
 		}
-		file, openErr := e.root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if openErr != nil {
-			result["sample_error"] = openErr.Error()
-		} else {
-			defer func() { _ = file.Close() }()
-			data := make([]byte, 8192)
-			n, readErr := file.Read(data)
-			if readErr != nil && !errors.Is(readErr, io.EOF) {
-				result["sample_error"] = readErr.Error()
-			} else {
-				data = data[:n]
-				stats := detectContentStats(data)
-				lines := countDataLines(data)
-				result["sample_bytes"] = n
-				result["sample_complete"] = int64(n) == info.Size()
-				result["sample_lines"] = lines
-				result["encoding"] = stats.encoding
-				result["line_ending"] = stats.lineEnding
-				result["bom"] = stats.bom
-				// Only complete samples have a full-file line count; partial
-				// samples remain available as sample_lines with sample_complete=false.
-				if int64(n) == info.Size() {
-					result["lines"] = lines
-					summary += fmt.Sprintf("\nlines: %d", lines)
-				}
-				summary += fmt.Sprintf("\nencoding: %s\nline_ending: %s\nbom: %s", stats.encoding, stats.lineEnding, stats.bom)
-			}
-		}
+		summary += sampleSummary
 	}
 	result["summary"] = summary
 	encoded, err := json.Marshal(result)
@@ -128,4 +99,40 @@ func (e *Engine) statFile(args map[string]interface{}) (string, error) {
 		return "", fmt.Errorf("stat_file: marshal: %w", err)
 	}
 	return string(encoded), nil
+}
+
+func (e *Engine) statFileSample(resolved string, info os.FileInfo, result map[string]any) (string, error) {
+	rel, err := e.rootRelative(resolved)
+	if err != nil {
+		return "", err
+	}
+	file, err := e.root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		result["sample_error"] = err.Error()
+		return "", nil
+	}
+	defer func() { _ = file.Close() }()
+	data := make([]byte, 8192)
+	n, err := file.Read(data)
+	if err != nil && !errors.Is(err, io.EOF) {
+		result["sample_error"] = err.Error()
+		return "", nil
+	}
+	data = data[:n]
+	stats := detectContentStats(data)
+	lines := countDataLines(data)
+	result["sample_bytes"] = n
+	result["sample_complete"] = int64(n) == info.Size()
+	result["sample_lines"] = lines
+	result["encoding"] = stats.encoding
+	result["line_ending"] = stats.lineEnding
+	result["bom"] = stats.bom
+	var summary string
+	// Only complete samples have a full-file line count.
+	if int64(n) == info.Size() {
+		result["lines"] = lines
+		summary = fmt.Sprintf("\nlines: %d", lines)
+	}
+	summary += fmt.Sprintf("\nencoding: %s\nline_ending: %s\nbom: %s", stats.encoding, stats.lineEnding, stats.bom)
+	return summary, nil
 }

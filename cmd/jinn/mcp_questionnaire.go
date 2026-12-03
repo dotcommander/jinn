@@ -50,7 +50,7 @@ func mcpQuestionnaireResponse(questionnaire jinn.Questionnaire, response *protoc
 
 func mcpCallDescription(profile mcpProfile) string {
 	if profile == mcpProfileNetwork {
-		return "Execute one non-mutating local or web Jinn tool. Call jinn_route first, even if the tool or arguments seem obvious. web_fetch and web_search requests leave this machine and may consume provider quota. Mutating tools and shell execution are unavailable."
+		return "Execute one non-mutating local or web Jinn tool. Call jinn_route first, even if the tool or arguments seem obvious. Web requests leave this machine and may consume provider quota. Mutating tools and shell execution are unavailable."
 	}
 	return "Execute one allowlisted non-mutating Jinn tool in the current workspace. Call jinn_route first, even if the tool or arguments seem obvious. Mutating tools and shell execution are unavailable."
 }

@@ -18,20 +18,20 @@ func TestWebToolsAreNetworkOnlyAndMapCodedErrors(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 
-	if _, _, err := engine.Dispatch(context.Background(), webFetchTool, args("url", "http://127.0.0.1/")); err == nil {
-		t.Fatal("web_fetch accepted a private target")
+	if _, _, err := engine.Dispatch(context.Background(), "web", args("action", "fetch", "url", "http://127.0.0.1/")); err == nil {
+		t.Fatal("web fetch accepted a private target")
 	} else {
 		var coded *ErrWithSuggestion
 		if !errors.As(err, &coded) || coded.Code != webfetch.ErrorCodePrivateNetwork {
-			t.Fatalf("web_fetch error = %#v, want private-network coded error", err)
+			t.Fatalf("web fetch error = %#v, want private-network coded error", err)
 		}
 	}
-	if _, _, err := engine.Dispatch(context.Background(), webSearchTool, args("query", "jinn")); err == nil {
-		t.Fatal("web_search accepted missing provider credentials")
+	if _, _, err := engine.Dispatch(context.Background(), "web", args("action", "search", "query", "jinn")); err == nil {
+		t.Fatal("web search accepted missing provider credentials")
 	} else {
 		var coded *ErrWithSuggestion
 		if !errors.As(err, &coded) || coded.Code != webfetch.ErrorCodeMissingAPIKey {
-			t.Fatalf("web_search error = %#v, want missing-key coded error", err)
+			t.Fatalf("web search error = %#v, want missing-key coded error", err)
 		}
 	}
 }
@@ -53,7 +53,7 @@ func TestWebFetchProjectsAndPaginatesLocalResult(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 
-	result, _, err := engine.Dispatch(context.Background(), webFetchTool, args(
+	result, _, err := engine.Dispatch(context.Background(), "web", args("action", "fetch",
 		"url", reader.URL+"/target",
 		"format", "headings",
 		"max_lines", float64(1),
@@ -86,7 +86,7 @@ func TestWebFetchReturnsImageContentBlock(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 
-	result, _, err := engine.Dispatch(context.Background(), webFetchTool, args("url", server.URL+"/cover.webp"))
+	result, _, err := engine.Dispatch(context.Background(), "web", args("action", "fetch", "url", server.URL+"/cover.webp"))
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestWebFetchRejectsRawNonMarkdownProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = engine.Close() })
-	_, _, err = engine.Dispatch(context.Background(), webFetchTool, args(
+	_, _, err = engine.Dispatch(context.Background(), "web", args("action", "fetch",
 		"url", "https://example.com",
 		"raw", true,
 		"format", "headings",
@@ -118,10 +118,10 @@ func TestWebFetchRejectsRawNonMarkdownProjection(t *testing.T) {
 
 func TestWebSearchSchemaMatchesHighlightSentenceLimit(t *testing.T) {
 	t.Parallel()
-	if err := validateToolArgs(webSearchTool, args("query", "jinn", "highlight_sentences", float64(10))); err != nil {
+	if err := validateToolArgs("web", args("action", "search", "query", "jinn", "highlight_sentences", float64(10))); err != nil {
 		t.Fatalf("10 rejected: %v", err)
 	}
-	if err := validateToolArgs(webSearchTool, args("query", "jinn", "highlight_sentences", float64(11))); err == nil {
+	if err := validateToolArgs("web", args("action", "search", "query", "jinn", "highlight_sentences", float64(11))); err == nil {
 		t.Fatal("11 accepted")
 	}
 }
@@ -129,11 +129,11 @@ func TestWebSearchSchemaMatchesHighlightSentenceLimit(t *testing.T) {
 func TestNetworkToolNamesAndReadOnlySurface(t *testing.T) {
 	t.Parallel()
 	got := NetworkToolNames()
-	if len(got) != 4 || got[0] != webFetchTool || got[1] != webSearchTool || got[2] != webContentTool || got[3] != sourceCheckTool {
+	if len(got) != 1 || got[0] != "web" {
 		t.Fatalf("NetworkToolNames() = %v", got)
 	}
 	for _, name := range ReadOnlyToolNames() {
-		if name == webFetchTool || name == webSearchTool || name == webContentTool || name == sourceCheckTool {
+		if name == "web" {
 			t.Fatalf("read-only surface includes %q", name)
 		}
 	}
@@ -142,7 +142,7 @@ func TestNetworkToolNamesAndReadOnlySurface(t *testing.T) {
 func TestRunPlanRejectsWebToolsInEveryPhase(t *testing.T) {
 	t.Parallel()
 	for _, mutates := range []bool{false, true} {
-		err := validatePlan(&PlanTree{Root: "root", Nodes: []PlanNode{{ID: "root", Mutates: mutates, Commands: []PlanOp{{Tool: webFetchTool}}}}})
+		err := validatePlan(&PlanTree{Root: "root", Nodes: []PlanNode{{ID: "root", Mutates: mutates, Commands: []PlanOp{{Tool: "web", Args: args("action", "fetch", "url", "https://example.com")}}}}})
 		if err == nil {
 			t.Fatalf("mutates=%v accepted web tool", mutates)
 		}

@@ -346,7 +346,7 @@ def network_smoke(binary: str) -> None:
             fail(f"unexpected network tools: {tools!r}")
         call_tool = next(tool for tool in tools if tool.get("name") == "jinn_call")
         enum = call_tool.get("inputSchema", {}).get("properties", {}).get("tool", {}).get("enum", [])
-        if not {"web_fetch", "web_search"}.issubset(enum):
+        if "web" not in enum:
             fail(f"network web tools missing: {enum!r}")
         if {"write_file", "run_shell", "memory"}.intersection(enum):
             fail(f"network mutation leaked into enum: {enum!r}")

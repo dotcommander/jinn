@@ -12,10 +12,10 @@ import (
 )
 
 var expectedSchemaToolNames = []string{
-	"run_plan", "run_shell", "read_file", "multi_read", "write_file",
+	"run_plan", "run_shell", "read_file", "write_file",
 	"edit_file", "multi_edit", "apply_patch", "search_files", "stat_file",
-	"list_dir", "find_files", "list_tools", "detect_project", "memory",
-	"undo", "lsp_query", "lsp_batch", "diff_files", "search_replace", "web_fetch", "web_search", "web_content", "source_check",
+	"list_dir", "find_files", "list_tools", "project", "change_proposal", "memory",
+	"undo", "lsp_query", "diff_files", "search_replace", "web",
 }
 
 func TestSchema_Valid(t *testing.T) {
@@ -56,7 +56,8 @@ func TestLeanSchema_Valid(t *testing.T) {
 	if strings.Contains(schema, "file path to read") {
 		t.Fatal("lean schema should omit nested parameter descriptions")
 	}
-	if !strings.Contains(schema, "Read file contents") {
+	read, ok, err := schemaToolByName("read_file")
+	if err != nil || !ok || read.Function.Description == "" || !strings.Contains(schema, read.Function.Description) {
 		t.Fatal("lean schema should keep function descriptions")
 	}
 	var tools []schemaTool
@@ -139,7 +140,7 @@ func TestModeSpecificDiscoveryExcludesNestedShellOperations(t *testing.T) {
 	for _, tc := range []struct {
 		mode ShellMode
 		want int
-	}{{ShellModeDisabled, 23}, {ShellModeUnsafe, 24}} {
+	}{{ShellModeDisabled, 19}, {ShellModeUnsafe, 20}} {
 		raw, err := LeanSchemaForMode(tc.mode)
 		if err != nil {
 			t.Fatal(err)

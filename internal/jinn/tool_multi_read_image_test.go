@@ -14,7 +14,7 @@ func TestMultiReadImage(t *testing.T) {
 	e, dir := testEngine(t)
 	image := "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
 	writeTestFile(t, dir, "image.svg", image)
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{map[string]interface{}{"path": "image.svg", "include_checksum": true}}))
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{map[string]interface{}{"path": "image.svg", "include_checksum": true}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestMultiReadImageMixedOrder(t *testing.T) {
 	writeTestFile(t, dir, "a.svg", "<svg>first</svg>")
 	writeTestFile(t, dir, "b.svg", "<svg>second</svg>")
 	writeTestFile(t, dir, "text.txt", "hello\n")
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{map[string]interface{}{"path": "b.svg"}, map[string]interface{}{"path": "text.txt"}, map[string]interface{}{"path": "a.svg"}}))
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{map[string]interface{}{"path": "b.svg"}, map[string]interface{}{"path": "text.txt"}, map[string]interface{}{"path": "a.svg"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestMultiReadImageUnchanged(t *testing.T) {
 	image := "<svg>unchanged</svg>"
 	writeTestFile(t, dir, "image.svg", image)
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(image)))
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{map[string]interface{}{"path": "image.svg", "if_checksum": digest}}))
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{map[string]interface{}{"path": "image.svg", "if_checksum": digest}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestMultiReadImageNoImageCompatibility(t *testing.T) {
 	t.Parallel()
 	e, dir := testEngine(t)
 	writeTestFile(t, dir, "a.txt", "alpha\n")
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{map[string]interface{}{"path": "a.txt"}}))
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{map[string]interface{}{"path": "a.txt"}}))
 	if err != nil {
 		t.Fatal(err)
 	}

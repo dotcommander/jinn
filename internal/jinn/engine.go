@@ -31,6 +31,7 @@ type Engine struct {
 	version                      string  // ldflags-injected version ("dev" when un-set)
 	root                         *os.Root
 	shellMode                    ShellMode
+	shellExcludedReadRoot        string
 	sandboxBinary                string
 	launchPolicy                 *launchPolicy // global exact-match run_shell gate; nil = no policy
 	requireMutationPreconditions bool
@@ -158,36 +159,17 @@ func (e *Engine) Dispatch(ctx context.Context, tool string, args map[string]inte
 	if tool == "multi_edit_receipt" {
 		return e.mutationReceiptResult(args)
 	}
-	if _, ok := e.lookupToolDescriptor(tool); !ok {
+	descriptor, ok := e.lookupToolDescriptor(tool)
+	if !ok {
 		return nil, nil, fmt.Errorf("unknown tool: %s", tool)
 	}
 	if err := validateToolArgs(tool, args); err != nil {
 		return nil, nil, err
 	}
-	// run_shell is the only tool returning meta; handle it directly.
-	if tool == "run_shell" {
-		result, meta, err := e.runShell(ctx, args)
-		return textResult(result), meta, err
+	if descriptor.handler == nil {
+		return nil, nil, fmt.Errorf("%w: %s", errRegisteredToolNotDispatched, tool)
 	}
-	if tool == "list_tools" {
-		return e.dispatchListTools(args)
-	}
-	if res, ok, err := e.dispatchFileOps(args, tool); ok {
-		return res, nil, err
-	}
-	if res, ok, err := e.dispatchSearchOps(ctx, args, tool); ok {
-		return res, nil, err
-	}
-	if res, ok, err := e.dispatchWeb(ctx, args, tool); ok {
-		return res, nil, err
-	}
-	if res, ok, err := e.dispatchMemoryMeta(ctx, args, tool); ok {
-		return res, nil, err
-	}
-	if res, ok, err := e.dispatchPlanOps(ctx, args, tool); ok {
-		return res, nil, err
-	}
-	return nil, nil, fmt.Errorf("%w: %s", errRegisteredToolNotDispatched, tool)
+	return descriptor.handler(e, ctx, args)
 }
 
 // dispatchListTools handles the list_tools capability/schema reporting case.
@@ -359,87 +341,6 @@ func toolDescriptions(schemaDoc any, tools []string) map[string]string {
 		}
 	}
 	return descriptions
-}
-
-// Handler return-shape rule (applies across all dispatch functions below):
-// handlers returning a plain string are wrapped via textResult() at the call
-// site; handlers that attach Meta/Content (truncation info, checksums, image
-// blocks, diffs) return *ToolResult directly and are passed through unchanged.
-//
-// dispatchFileOps routes file-mutation/read tools whose handlers need no ctx.
-// ok=false means "not in this group".
-func (e *Engine) dispatchFileOps(args map[string]interface{}, tool string) (*ToolResult, bool, error) {
-	switch tool {
-	case "read_file":
-		result, err := e.readFile(args)
-		return result, true, err
-	case "multi_read":
-		result, err := e.multiRead(args)
-		return result, true, err
-	case "write_file":
-		result, err := e.writeFile(args)
-		return textResult(result), true, err
-	case "edit_file":
-		result, err := e.editFile(args)
-		return result, true, err
-	case "multi_edit":
-		result, err := e.multiEdit(args)
-		return result, true, err
-	case "apply_patch":
-		result, err := e.applyPatch(args)
-		return result, true, err
-	case "diff_files":
-		result, err := e.diffFiles(args)
-		return result, true, err
-	default:
-		return nil, false, nil
-	}
-}
-
-// dispatchSearchOps routes search/navigation tools.
-func (e *Engine) dispatchSearchOps(ctx context.Context, args map[string]interface{}, tool string) (*ToolResult, bool, error) {
-	switch tool {
-	case "search_files":
-		result, err := e.searchFilesContext(ctx, args)
-		return textResult(result), true, err
-	case "stat_file":
-		result, err := e.statFile(args)
-		return textResult(result), true, err
-	case "list_dir":
-		result, err := e.listDirContext(ctx, args)
-		return textResult(result), true, err
-	case "find_files":
-		result, err := e.findFiles(ctx, args)
-		return textResult(result), true, err
-	case "lsp_query":
-		result, err := e.lspQuery(ctx, args)
-		return textResult(result), true, err
-	case "lsp_batch":
-		result, err := e.lspBatch(ctx, args)
-		return textResult(result), true, err
-	case "search_replace":
-		result, err := e.searchReplace(ctx, args)
-		return result, true, err
-	default:
-		return nil, false, nil
-	}
-}
-
-// dispatchMemoryMeta routes memory/project/undo metadata tools.
-func (e *Engine) dispatchMemoryMeta(ctx context.Context, args map[string]interface{}, tool string) (*ToolResult, bool, error) {
-	switch tool {
-	case "detect_project":
-		result, err := e.detectProject(args)
-		return textResult(result), true, err
-	case "memory":
-		result, err := e.memoryTool(ctx, args)
-		return textResult(result), true, err
-	case "undo":
-		result, err := e.undoTool(args)
-		return textResult(result), true, err
-	default:
-		return nil, false, nil
-	}
 }
 
 // intArg reads an int-valued argument from the JSON args map.

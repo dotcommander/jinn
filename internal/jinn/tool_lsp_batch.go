@@ -100,7 +100,7 @@ func (e *Engine) lspBatchWithLauncher(ctx context.Context, args map[string]inter
 	result.countOutcomes()
 	data, err := json.Marshal(result)
 	if err != nil {
-		return "", fmt.Errorf("lsp_batch marshal: %w", err)
+		return "", fmt.Errorf("encode semantic query batch: %w", err)
 	}
 	return string(data), nil
 }
@@ -174,12 +174,12 @@ func (e *Engine) runLSPBatchGroup(ctx context.Context, argv []string, jobs []lsp
 	case <-ctx.Done():
 		client.stop()
 		items = <-done
-		markLSPBatchInterrupted(items, &ErrWithSuggestion{Err: errors.New("lsp_batch canceled"), Suggestion: "retry if cancellation was unintended", Code: ErrCodeCanceled})
+		markLSPBatchInterrupted(items, &ErrWithSuggestion{Err: errors.New("semantic query batch canceled"), Suggestion: "retry if cancellation was unintended", Code: ErrCodeCanceled})
 		return items
 	case <-timer.C:
 		client.stop()
 		items = <-done
-		markLSPBatchInterrupted(items, &ErrWithSuggestion{Err: errors.New("lsp_batch timed out"), Suggestion: "split the query batch", Code: ErrCodeTimeout})
+		markLSPBatchInterrupted(items, &ErrWithSuggestion{Err: errors.New("semantic query batch timed out"), Suggestion: "split the query batch", Code: ErrCodeTimeout})
 		return items
 	}
 }

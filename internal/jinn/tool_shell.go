@@ -65,6 +65,9 @@ func (e *Engine) shellArgv(command, runDir, homeDir, tmpDir string) []string {
 		if home != "" {
 			readFilter += ` (require-not (subpath ` + strconv.Quote(home) + `))`
 		}
+		if e.shellExcludedReadRoot != "" {
+			readFilter += ` (require-not (subpath ` + strconv.Quote(e.shellExcludedReadRoot) + `))`
+		}
 		readFilter += `)`
 		profile := `(version 1)(deny default)(allow process-exec)(allow process-fork)` +
 			`(allow sysctl-read)(allow file-read-metadata)` +
@@ -122,22 +125,22 @@ func (e *Engine) runShell(ctx context.Context, args map[string]interface{}) (str
 			// Explicit allow: proceeds to the classifier and execution below.
 		case launchDeny:
 			return "", map[string]any{
-					"risk":          riskLevel.String(),
-					"launch_policy": string(decision),
-				}, &ErrWithSuggestion{
-					Err:        fmt.Errorf("blocked by launch policy: %s", cmd),
-					Suggestion: "remove or change the deny rule in the global launch policy file, or use a different command",
-					Code:       ErrCodeCommandBlocked,
-				}
+				"risk":          riskLevel.String(),
+				"launch_policy": string(decision),
+			}, &ErrWithSuggestion{
+				Err:        fmt.Errorf("blocked by launch policy: %s", cmd),
+				Suggestion: "remove or change the deny rule in the global launch policy file, or use a different command",
+				Code:       ErrCodeCommandBlocked,
+			}
 		case launchAsk:
 			return "", map[string]any{
-					"risk":          riskLevel.String(),
-					"launch_policy": string(decision),
-				}, &ErrWithSuggestion{
-					Err:        fmt.Errorf("launch policy requires confirmation for: %s", cmd),
-					Suggestion: "add an allow rule for this exact command to the global launch policy file, or run it through a host that can confirm",
-					Code:       ErrCodeCommandBlocked,
-				}
+				"risk":          riskLevel.String(),
+				"launch_policy": string(decision),
+			}, &ErrWithSuggestion{
+				Err:        fmt.Errorf("launch policy requires confirmation for: %s", cmd),
+				Suggestion: "add an allow rule for this exact command to the global launch policy file, or run it through a host that can confirm",
+				Code:       ErrCodeCommandBlocked,
+			}
 		}
 	}
 	if boolArg(args, "dry_run") {
@@ -158,12 +161,12 @@ func (e *Engine) runShell(ctx context.Context, args map[string]interface{}) (str
 	if riskLevel == RiskDangerous {
 		if force, _ := args["force"].(bool); !force {
 			return "", map[string]any{
-					"risk": riskLevel.String(),
-				}, &ErrWithSuggestion{
-					Err:        fmt.Errorf("blocked by risk classifier: %s — %s", riskLevel, riskReason),
-					Suggestion: `pass force:true in args to override, or use a less-destructive command`,
-					Code:       ErrCodeCommandBlocked,
-				}
+				"risk": riskLevel.String(),
+			}, &ErrWithSuggestion{
+				Err:        fmt.Errorf("blocked by risk classifier: %s — %s", riskLevel, riskReason),
+				Suggestion: `pass force:true in args to override, or use a less-destructive command`,
+				Code:       ErrCodeCommandBlocked,
+			}
 		}
 	}
 

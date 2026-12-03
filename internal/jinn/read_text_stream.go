@@ -176,7 +176,7 @@ func stableReadFile(file *os.File, initial os.FileInfo, resolved string) error {
 }
 
 //nolint:gocognit,gocyclo,revive,funlen // branchy by design; splitting would scatter one sequential algorithm
-func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, needChecksum bool) (*readContentResult, error) {
+func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, needChecksum bool, outputBudget int) (*readContentResult, error) {
 	file, info, err := e.openRegularFile(resolved, maxFileSize, true)
 	if err != nil {
 		if os.IsPermission(err) {
@@ -211,6 +211,13 @@ func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, ne
 	if i := strings.Index(detected, ";"); i != -1 {
 		detected = strings.TrimSpace(detected[:i])
 	}
+	_, ranged := args["ranges"]
+	if ranged && (strings.HasPrefix(detected, "image/") || ext == ".svg") {
+		return nil, rangeError("ranges require a text file")
+	}
+	if _, resume := args["resume_byte"]; resume && !ranged {
+		return nil, rangeError("resume_byte requires ranges")
+	}
 	if detected == "application/pdf" || ext == ".pdf" || isBinaryContent(sample) {
 		if _, copyErr := io.Copy(io.Discard, reader); copyErr != nil {
 			return nil, copyErr
@@ -224,6 +231,29 @@ func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, ne
 		return &readContentResult{Checksum: checksum()}, rejection
 	}
 
+	var refPath string
+	if wantsSpanRefs(args) {
+		refPath, err = e.spanReferencePath(resolved, args)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ranged {
+		ranges, parseErr := parseLineRanges(args)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		budget := min(outputBudget, readMaxBytes)
+		page, scanErr := scanRangePage(reader, ranges, int64(intArg(args, "resume_byte", 0)), budget)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		if stableErr := stableReadFile(file, info, resolved); stableErr != nil {
+			return nil, stableErr
+		}
+		e.tracker.record(resolved, info.ModTime(), info.Size())
+		return page.result(args, ranges, refPath, checksum())
+	}
 	mode, err := parseTruncateMode(args)
 	if err != nil {
 		return nil, err
@@ -238,7 +268,11 @@ func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, ne
 	e.tracker.record(resolved, info.ModTime(), info.Size())
 	total := scan.total
 	if total == 0 {
-		return &readContentResult{Checksum: checksum()}, nil
+		result := &readContentResult{Checksum: checksum()}
+		if refPath != "" {
+			result.Refs = []selectionRef{{spanRef{refPath, result.Checksum, 0, 0, 1, 1}, 0}}
+		}
+		return result, nil
 	}
 	start, end, err := resolveReadWindow(args, mode, total)
 	if err != nil {
@@ -277,10 +311,32 @@ func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, ne
 			NextColumn:  int64(len(prefix)),
 			Checksum:    checksum(),
 		}
+		if refPath != "" {
+			res.NextCall = &NextCall{Tool: "read_file", Arguments: map[string]any{
+				"path": args["path"], "ranges": []any{map[string]any{"start_line": start, "end_line": end}},
+				"include_span_refs": true, "resume_byte": first.start + int64(len(prefix)),
+			}}
+		}
 		return res, nil
 	}
 
-	tr := applyTruncateStrategy(renderSelectedWindow(window, start, end, lineNumbers), mode, ext)
+	last := scan.rows[end]
+	endByte := info.Size()
+	if end < total {
+		if next, ok := scan.rows[end+1]; ok {
+			endByte = next.start
+		} else {
+			endByte = scan.offsets[end+1]
+		}
+	}
+	rendered := renderSelectedWindow(window, start, end, lineNumbers)
+	if refPath != "" && !lineNumbers {
+		rendered = strings.Join(window, "\n")
+	}
+	tr := applyTruncateStrategy(rendered, mode, ext)
+	if refPath != "" && !tr.Truncated && endByte > last.start+int64(len(last.text)) && !last.exceeded {
+		tr.Content += "\n"
+	}
 	sequential := mode == "head" || mode == "none" || mode == "smart"
 	if res := byteTruncateResult(byteTruncateParams{content: tr.Content, startLine: start, total: total, sequential: sequential, spill: noSpill, offsets: scan.offsets}); res != nil {
 		res.Checksum = checksum()
@@ -288,6 +344,9 @@ func (e *Engine) readTextWindow(resolved string, args map[string]interface{}, ne
 	}
 	result := assembleReadResult(readWindow{startLine: start, endLine: end, total: total}, tr, mode, noSpill, scan.offsets)
 	result.Checksum = checksum()
+	if refPath != "" && !tr.Truncated && !last.exceeded && utf8.ValidString(result.Content) {
+		result.Refs = []selectionRef{{spanRef{refPath, result.Checksum, scan.rows[start].start, endByte, start, end}, 0}}
+	}
 	return result, nil
 }
 
@@ -318,4 +377,21 @@ func renderSelectedWindow(lines []string, start, end int, numbered bool) string 
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// Preserve the requested name so edits reapply mutation policy to symlink components.
+func (e *Engine) spanReferencePath(resolved string, args map[string]any) (string, error) {
+	refTarget := resolved
+	if requested := strArg(args, "path"); requested != "" {
+		var err error
+		refTarget, err = e.resolvePath(requested)
+		if err != nil {
+			return "", err
+		}
+	}
+	rel, err := e.rootRelative(refTarget)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
 }

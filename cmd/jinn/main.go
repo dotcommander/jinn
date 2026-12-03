@@ -369,6 +369,12 @@ func errorResponse(err error, meta map[string]any, requestID string) jinn.Respon
 	if errors.As(err, &sErr) {
 		resp.Suggestion = sErr.Suggestion
 		resp.ErrorCode = sErr.Code
+		if sErr.NextCall != nil {
+			if resp.Meta == nil {
+				resp.Meta = make(map[string]any)
+			}
+			resp.Meta["next_call"] = sErr.NextCall
+		}
 	}
 	return resp
 }
@@ -377,6 +383,20 @@ func errorResponse(err error, meta map[string]any, requestID string) jinn.Respon
 func applyCompression(req jinn.Request, result *jinn.ToolResult) {
 	if !req.Compress || req.Tool == "run_shell" || result.Text == "" {
 		return
+	}
+	// Span references and ranged excerpts describe exact displayed bytes.
+	if req.Tool == "read_file" && result.Meta["span_refs"] != nil {
+		return
+	}
+	if req.Tool == "read_file" {
+		files, _ := req.Args["files"].([]any)
+		for _, raw := range files {
+			entry, _ := raw.(map[string]any)
+			withRefs, _ := entry["include_span_refs"].(bool)
+			if withRefs || entry["ranges"] != nil {
+				return
+			}
+		}
 	}
 	var compressMeta jinn.CompressionMeta
 	result.Text, compressMeta = jinn.NewCompressor().Compress(result.Text, req.Tool)

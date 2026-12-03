@@ -159,12 +159,12 @@ func TestRunPlanSchemaRequiresOneNonEmptyCommand(t *testing.T) {
 	}
 	properties := items["properties"].(map[string]any)
 	knownTools, ok := properties["tool"].(map[string]any)["enum"].([]any)
-	if !ok || len(knownTools) != len(toolCatalog)-len(NetworkToolNames()) {
-		t.Fatalf("commands.items.properties.tool.enum = %v, want %d non-network tools", knownTools, len(toolCatalog)-len(NetworkToolNames()))
+	if !ok || len(knownTools) != len(toolCatalog())-len(NetworkToolNames())-1 {
+		t.Fatalf("commands.items.properties.tool.enum = %v, want %d plan-eligible tools", knownTools, len(toolCatalog())-len(NetworkToolNames())-1)
 	}
 	for _, tool := range knownTools {
-		if tool == webFetchTool || tool == webSearchTool {
-			t.Fatalf("run_plan schema must reject web tool %q", tool)
+		if tool == "web" || tool == "change_proposal" {
+			t.Fatalf("run_plan schema must reject unsupported tool %q", tool)
 		}
 	}
 	planNodes := findRunPlanNodesSchema(t, tools)
@@ -227,18 +227,18 @@ func TestWebFetchSchemaProjectionContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range tools {
-		if tool.Function.Name != webFetchTool {
+		if tool.Function.Name != "web" {
 			continue
 		}
 		properties := tool.Function.Parameters["properties"].(map[string]any)
 		for _, name := range []string{"format", "start_line", "start_line_byte", "max_bytes", "max_lines"} {
 			if _, ok := properties[name]; !ok {
-				t.Fatalf("web_fetch schema missing %q", name)
+				t.Fatalf("web schema missing %q", name)
 			}
 		}
 		return
 	}
-	t.Fatal("web_fetch schema not found")
+	t.Fatal("web schema not found")
 }
 
 func findRunPlanNodesSchema(t *testing.T, tools []map[string]any) map[string]any {

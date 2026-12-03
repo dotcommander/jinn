@@ -1,6 +1,7 @@
 package jinn
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -55,13 +56,13 @@ func TestRouteToolsDefaultReturnsOne(t *testing.T) {
 	}
 }
 
-func TestRouteToolsAdaptiveAmbiguity(t *testing.T) {
+func TestRouteToolsFoldedReadIsUnambiguous(t *testing.T) {
 	t.Parallel()
 	resp, err := RouteTools(RouteRequest{Need: "read source", IncludeMutating: boolPtr(true)})
 	if err != nil {
 		t.Fatalf("RouteTools: %v", err)
 	}
-	if resp.Confidence != "ambiguous" || resp.ScoreMargin == nil || len(resp.Matches) != 2 {
+	if resp.Confidence != "high" || resp.ScoreMargin == nil || len(resp.Matches) != 1 {
 		t.Fatalf("adaptive route = confidence:%q margin:%v matches:%+v", resp.Confidence, resp.ScoreMargin, resp.Matches)
 	}
 	explicit, err := RouteTools(RouteRequest{Need: "read source", MaxTools: 1, IncludeMutating: boolPtr(true)})
@@ -227,9 +228,10 @@ func TestRouteToolsCorpus(t *testing.T) {
 	}{
 		// Direct phrasings — one per tool.
 		{"direct read_file", "read file main.go", []string{"read_file"}, false},
-		{"direct multi_read", "multi read several files", []string{"multi_read"}, false},
+		{"direct batch read", "multi read several files", []string{"read_file"}, false},
 		{"direct write_file", "write file with this content", []string{"write_file"}, false},
 		{"direct edit_file", "edit file replacing exact text", []string{"edit_file"}, false},
+		{"copy span", "copy a selected span between files", []string{"edit_file"}, false},
 		{"direct multi_edit", "multi edit across files", []string{"multi_edit"}, false},
 		{"direct apply_patch", "apply patch to the repo", []string{"apply_patch"}, false},
 		{"direct search_files", "search files for a regex pattern", []string{"search_files"}, false},
@@ -240,15 +242,15 @@ func TestRouteToolsCorpus(t *testing.T) {
 		{"direct diff_files", "diff files and show changes", []string{"diff_files"}, false},
 		{"direct run_shell", "run shell command", []string{"run_shell"}, false},
 		{"direct lsp_query", "lsp query for symbol references", []string{"lsp_query"}, false},
-		{"direct lsp_batch", "lsp batch semantic queries", []string{"lsp_batch"}, false},
+		{"direct batch semantic query", "lsp batch semantic queries", []string{"lsp_query"}, false},
 		{"direct memory", "memory store a key value pair", []string{"memory"}, false},
 		{"direct undo", "undo the last file change", []string{"undo"}, false},
-		{"direct detect_project", "detect project language and framework", []string{"detect_project"}, false},
+		{"direct project detection", "detect project language and framework", []string{"project"}, false},
 		{"direct list_tools", "list tools and capabilities", []string{"list_tools"}, false},
 
 		// Paraphrases — no tool-name words.
 		{"paraphrase read_file", "show me the contents of that source file", []string{"read_file"}, false},
-		{"paraphrase multi_read", "open these three files at once", []string{"multi_read", "read_file"}, false},
+		{"paraphrase batch read", "open these three files at once", []string{"read_file"}, false},
 		{"paraphrase write_file", "save this content to a new file", []string{"write_file"}, false},
 		{"paraphrase edit_file", "fix a typo on one line of this file", []string{"edit_file"}, false},
 		{"paraphrase multi_edit", "change the same thing in many files at once", []string{"multi_edit", "edit_file"}, false},
@@ -261,10 +263,10 @@ func TestRouteToolsCorpus(t *testing.T) {
 		{"paraphrase apply_patch", "apply this patch to the working tree", []string{"apply_patch"}, false},
 		{"paraphrase run_shell", "execute the build", []string{"run_shell"}, false},
 		{"paraphrase lsp_query", "where is this symbol defined", []string{"lsp_query"}, false},
-		{"paraphrase lsp_batch", "check several symbol definitions together", []string{"lsp_batch", "lsp_query"}, false},
+		{"paraphrase batch semantic query", "check several symbol definitions together", []string{"lsp_query"}, false},
 		{"paraphrase memory", "remember this value for the next session", []string{"memory"}, false},
 		{"paraphrase undo", "revert my last change", []string{"undo"}, false},
-		{"paraphrase detect_project", "what framework and language is this codebase", []string{"detect_project"}, false},
+		{"paraphrase project detection", "what framework and language is this codebase", []string{"project"}, false},
 		{"paraphrase list_tools", "what tools are available here", []string{"list_tools"}, false},
 
 		// Confusable pairs.
@@ -325,6 +327,81 @@ func TestRouteToolsCorpus(t *testing.T) {
 				}
 			}
 			t.Fatalf("top match for %q = %s, want one of %v", tt.need, got, tt.wantAny)
+		})
+	}
+}
+
+func TestRouteCallTemplatesChooseAcceptedShapes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tool   string
+		need   string
+		field  string
+		action string
+	}{
+		{"read_file", "read several files at once", "files", ""},
+		{"read_file", "read a file", "path", ""},
+		{"read_file", "read three ranges in one file", "ranges", ""},
+		{"lsp_query", "check several symbol definitions together", "queries", ""},
+		{"lsp_query", "find a definition", "path", ""},
+		{"project", "detect framework and build tool", "action", "detect"},
+		{"project", "trace a feature entrypoint", "topic", "orient"},
+		{"web", "search public web sources", "query", "search"},
+		{"web", "fetch a URL", "url", "fetch"},
+		{"web", "read a saved snapshot", "snapshot_id", "content"},
+		{"web", "check a claim against sources", "terms", "check"},
+	} {
+		t.Run(tc.tool+" "+tc.need, func(t *testing.T) {
+			t.Parallel()
+			tool, ok, err := schemaToolByName(tc.tool)
+			if err != nil || !ok {
+				t.Fatalf("schema lookup: %v, %v", ok, err)
+			}
+			call := routeCallTemplate(tool, tc.need)
+			if _, exists := call.Arguments[tc.field]; !exists {
+				t.Fatalf("missing %s in %#v", tc.field, call)
+			}
+			if tc.action != "" && call.Arguments["action"] != tc.action {
+				t.Fatalf("action = %v, want %s", call.Arguments["action"], tc.action)
+			}
+		})
+	}
+}
+
+func TestUnifiedToolSchemaRejectsMixedForms(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tool      string
+		arguments string
+		valid     bool
+	}{
+		{"read_file", `{"path":"go.mod"}`, true},
+		{"read_file", `{"files":[{"path":"go.mod"}]}`, true},
+		{"read_file", `{"path":"go.mod","files":[{"path":"go.mod"}]}`, false},
+		{"read_file", `{"files":[{"path":"go.mod"}],"tail":2}`, false},
+		{"lsp_query", `{"action":"symbols","path":"main.go"}`, true},
+		{"lsp_query", `{"queries":[{"action":"symbols","path":"main.go"}]}`, true},
+		{"lsp_query", `{"action":"symbols","path":"main.go","queries":[]}`, false},
+		{"project", `{"action":"detect"}`, true},
+		{"project", `{"action":"orient","topic":"search"}`, true},
+		{"project", `{"action":"detect","topic":"search"}`, false},
+		{"web", `{"action":"search","query":"jinn"}`, true},
+		{"web", `{"action":"fetch","url":"https://example.com"}`, true},
+		{"web", `{"action":"content","snapshot_id":"abc"}`, true},
+		{"web", `{"action":"check","terms":["jinn"]}`, true},
+		{"web", `{"action":"fetch","query":"jinn"}`, false},
+		{"web", `{"action":"search","query":"jinn","url":"https://example.com"}`, false},
+		{"web", `{"url":"https://example.com"}`, false},
+	} {
+		t.Run(tc.tool+" "+tc.arguments, func(t *testing.T) {
+			t.Parallel()
+			var arguments map[string]any
+			if err := json.Unmarshal([]byte(tc.arguments), &arguments); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateToolArgs(tc.tool, arguments); (err == nil) != tc.valid {
+				t.Fatalf("valid = %v, error = %v", tc.valid, err)
+			}
 		})
 	}
 }

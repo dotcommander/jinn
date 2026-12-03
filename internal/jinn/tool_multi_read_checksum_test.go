@@ -15,7 +15,7 @@ func TestMultiReadChecksumUnchanged(t *testing.T) {
 	data := "first\nsecond\nthird\n"
 	writeTestFile(t, dir, "a.txt", data)
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "a.txt", "if_checksum": digest, "include_checksum": true},
 	}))
 	if err != nil {
@@ -37,7 +37,7 @@ func TestMultiReadChecksumMixedWindow(t *testing.T) {
 	writeTestFile(t, dir, "unchanged.txt", data)
 	writeTestFile(t, dir, "window.txt", data)
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "unchanged.txt", "if_checksum": digest},
 		map[string]interface{}{"path": "window.txt", "include_checksum": true, "start_line": float64(2), "end_line": float64(2)},
 		map[string]interface{}{"path": "missing.txt", "include_checksum": true},
@@ -61,7 +61,7 @@ func TestMultiReadChecksumAbsent(t *testing.T) {
 	t.Parallel()
 	e, dir := testEngine(t)
 	writeTestFile(t, dir, "a.txt", "alpha\n")
-	result, _, err := e.Dispatch(context.Background(), "multi_read", args("files", []interface{}{
+	result, _, err := e.Dispatch(context.Background(), "read_file", args("files", []interface{}{
 		map[string]interface{}{"path": "a.txt"},
 	}))
 	if err != nil {

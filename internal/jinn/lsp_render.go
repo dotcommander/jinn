@@ -101,3 +101,46 @@ func formatSymbolTree(sb *strings.Builder, syms []lspDocSymbol, depth int) {
 		}
 	}
 }
+
+// referenceWindowsJSON exposes the same rooted locations as text mode. A
+// bounded five-line window can be passed directly to read_file. The end may
+// extend beyond EOF, which read_file already clips.
+func referenceWindowsJSON(locs []lspLocation, engine *Engine, total int) (string, error) {
+	type reference struct {
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+		Character int    `json:"character"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
+	}
+	refs := make([]reference, 0, len(locs))
+	for _, loc := range locs {
+		path, err := fileURIPath(loc.URI)
+		if err != nil {
+			return "", fmt.Errorf("lsp returned unsupported URI: %w", err)
+		}
+		resolved, err := engine.checkPath(path)
+		if err != nil {
+			return "", fmt.Errorf("lsp returned path outside workspace: %w", err)
+		}
+		rel, err := engine.rootRelative(resolved)
+		if err != nil {
+			return "", err
+		}
+		pos := loc.Range.Start
+		if pos.Line < 0 || pos.Line > 2147483643 || pos.Character < 0 || pos.Character > 2147483646 {
+			return "", fmt.Errorf("invalid reference position for %s", rel)
+		}
+		line := pos.Line + 1
+		refs = append(refs, reference{
+			Path: filepath.ToSlash(rel), Line: line, Character: pos.Character + 1,
+			StartLine: max(1, line-2), EndLine: line + 2,
+		})
+	}
+	body, err := json.Marshal(struct {
+		References []reference `json:"references"`
+		Total      int         `json:"total"`
+		Truncated  bool        `json:"truncated"`
+	}{refs, total, total > len(refs)})
+	return string(body), err
+}

@@ -15,8 +15,10 @@ const multiReadGlobalCapBytes = 512 * 1024 // 512 KB total
 
 const multiReadSourceCapBytes = 100 << 20
 
-// multiReadResult is the top-level JSON structure returned by multi_read.
+// multiReadResult is the top-level JSON structure returned by a batch read.
 type multiReadResult struct {
+	Excerpts        map[string][]readExcerpt  `json:"excerpts,omitempty"`
+	Refs            map[string][]selectionRef `json:"span_refs,omitempty"`
 	Files           map[string]string         `json:"files"`
 	Images          map[string]string         `json:"images,omitempty"`
 	Checksums       map[string]string         `json:"checksums,omitempty"`
@@ -27,7 +29,7 @@ type multiReadResult struct {
 	NextCalls       []NextCall                `json:"next_calls,omitempty"`
 }
 
-// multiReadError describes a per-file failure within a multi_read call.
+// multiReadError describes a per-file failure within a batch read.
 type multiReadError struct {
 	Error      string `json:"error"`
 	Suggestion string `json:"suggestion,omitempty"`
@@ -47,9 +49,7 @@ func (e *Engine) multiRead(args map[string]interface{}) (*ToolResult, error) {
 		Truncation: make(map[string]truncationInfo),
 	}
 
-	var imageBlocks []ContentBlock
-	var totalBytes int
-	var sourceBytes int64
+	batch := multiReadBatch{result: result}
 	for index, raw := range rawFiles {
 		entry, ok := raw.(map[string]interface{})
 		if !ok {
@@ -59,48 +59,83 @@ func (e *Engine) multiRead(args map[string]interface{}) (*ToolResult, error) {
 		if path == "" {
 			continue
 		}
-
-		content, image, trunc, used, checksum, unchanged, mrErr := e.readMultiReadEntry(path, entry, multiReadSourceCapBytes-sourceBytes)
+		page, mrErr := e.readMultiReadEntry(path, entry, multiReadSourceCapBytes-batch.sourceBytes, multiReadGlobalCapBytes-batch.totalBytes)
 		if mrErr != nil {
-			result.Errors[path] = *mrErr
+			batch.result.Errors[path] = *mrErr
 			continue
 		}
-		if unchanged {
-			result.recordUnchanged(path, checksum)
-			continue
-		}
-		sourceBytes += used
-		if image != nil {
-			// Images bypass the text-byte budget.
-			imageBlocks = append(imageBlocks, *image)
-			result.recordImage(path, image.MimeType)
-			result.recordChecksum(path, checksum, entry)
-			continue
-		}
-
-		// Success: check global byte budget before adding to result.
-		if totalBytes+len(content) > multiReadGlobalCapBytes {
-			result.Errors[path] = multiReadError{
-				Error:      fmt.Sprintf("global cap exceeded: aggregate output reached %d bytes (limit %d)", totalBytes, multiReadGlobalCapBytes),
-				Suggestion: "request fewer files per call or use start_line/end_line to read smaller slices",
-				ErrorCode:  "global_cap_exceeded",
-			}
-			result.TruncatedGlobal = true
-			result.NextCalls = append(result.NextCalls, NextCall{
-				Tool:      "multi_read",
-				Arguments: map[string]any{"files": rawFiles[index:]},
+		if !batch.addPage(path, entry, page) {
+			batch.result.NextCalls = append(batch.result.NextCalls, NextCall{
+				Tool: "read_file", Arguments: map[string]any{"files": rawFiles[index:]},
 			})
 			break
 		}
-		totalBytes += len(content)
-		result.recordText(path, content, trunc)
-		result.recordChecksum(path, checksum, entry)
 	}
+	return batch.result.toolResult(batch.imageBlocks)
+}
 
-	return result.toolResult(imageBlocks)
+type multiReadBatch struct {
+	result      multiReadResult
+	imageBlocks []ContentBlock
+	totalBytes  int
+	sourceBytes int64
+}
+
+func (batch *multiReadBatch) addPage(path string, entry map[string]any, page multiReadEntry) bool {
+	if page.unchanged {
+		batch.result.recordUnchanged(path, page.checksum)
+		return true
+	}
+	batch.sourceBytes += page.used
+	if page.image != nil {
+		batch.imageBlocks = append(batch.imageBlocks, *page.image)
+		batch.result.recordImage(path, page.image.MimeType)
+		batch.result.recordChecksum(path, page.checksum, entry)
+		return true
+	}
+	content, trunc := multiReadTextOutput(entry, page.text)
+	size := len(content)
+	for _, excerpt := range page.text.Excerpts {
+		size += len(excerpt.Text)
+	}
+	if batch.totalBytes+size > multiReadGlobalCapBytes {
+		batch.result.Errors[path] = multiReadError{
+			Error:      fmt.Sprintf("global cap exceeded: aggregate output reached %d bytes (limit %d)", batch.totalBytes, multiReadGlobalCapBytes),
+			Suggestion: "request fewer files per call or use start_line/end_line to read smaller slices",
+			ErrorCode:  "global_cap_exceeded",
+		}
+		batch.result.TruncatedGlobal = true
+		return false
+	}
+	if page.text.Excerpts != nil && page.text.Truncated && multiReadGlobalCapBytes-batch.totalBytes < readMaxBytes {
+		batch.result.TruncatedGlobal = true
+	}
+	batch.totalBytes += size
+	batch.result.recordTextPage(path, content, trunc, page.text)
+	batch.result.recordChecksum(path, page.checksum, entry)
+	return true
+}
+
+func (r *multiReadResult) recordTextPage(path, content string, trunc *truncationInfo, page *readContentResult) {
+	r.recordText(path, content, trunc)
+	if page.Excerpts != nil {
+		if r.Excerpts == nil {
+			r.Excerpts = make(map[string][]readExcerpt)
+		}
+		r.Excerpts[path] = page.Excerpts
+		delete(r.Files, path)
+	}
+	if len(page.Refs) > 0 {
+		if r.Refs == nil {
+			r.Refs = make(map[string][]selectionRef)
+		}
+		r.Refs[path] = page.Refs
+	}
 }
 
 func (r *multiReadResult) recordUnchanged(path, checksum string) {
+	delete(r.Refs, path)
+	delete(r.Excerpts, path)
 	if r.Unchanged == nil {
 		r.Unchanged = make(map[string]string)
 	}
@@ -112,6 +147,8 @@ func (r *multiReadResult) recordUnchanged(path, checksum string) {
 }
 
 func (r *multiReadResult) recordImage(path, mime string) {
+	delete(r.Refs, path)
+	delete(r.Excerpts, path)
 	if r.Images == nil {
 		r.Images = make(map[string]string)
 	}
@@ -132,6 +169,11 @@ func (r *multiReadResult) recordChecksum(path, checksum string, entry map[string
 }
 
 func (r *multiReadResult) recordText(path, content string, trunc *truncationInfo) {
+	delete(r.Refs, path)
+	if _, previouslyRanged := r.Excerpts[path]; previouslyRanged {
+		delete(r.Truncation, path)
+	}
+	delete(r.Excerpts, path)
 	r.Files[path] = content
 	delete(r.Unchanged, path)
 	delete(r.Checksums, path)
@@ -146,7 +188,7 @@ func (r *multiReadResult) recordText(path, content string, trunc *truncationInfo
 
 func (result *multiReadResult) toolResult(imageBlocks []ContentBlock) (*ToolResult, error) {
 	// If ALL files failed, return a top-level error.
-	if len(result.Files) == 0 && len(result.Unchanged) == 0 && len(imageBlocks) == 0 {
+	if len(result.Files) == 0 && len(result.Excerpts) == 0 && len(result.Unchanged) == 0 && len(imageBlocks) == 0 {
 		return nil, &ErrWithSuggestion{
 			Err:        fmt.Errorf("all %d files failed", len(result.Errors)),
 			Suggestion: "check file paths and permissions; use list_dir to verify files exist",
@@ -157,7 +199,7 @@ func (result *multiReadResult) toolResult(imageBlocks []ContentBlock) (*ToolResu
 	// json.Marshal sorts map keys by default in Go, so output is deterministic.
 	data, err := json.Marshal(result)
 	if err != nil {
-		return nil, fmt.Errorf("marshal multi_read result: %w", err)
+		return nil, fmt.Errorf("marshal batch read result: %w", err)
 	}
 
 	if len(imageBlocks) == 0 {
@@ -187,80 +229,89 @@ func parseMultiReadFiles(args map[string]interface{}) ([]interface{}, error) {
 	return rawFiles, nil
 }
 
-// readMultiReadEntry validates one file request, performs sandbox + image checks,
-// and delegates to readFileContent. It returns the file content (with byte hint
-// appended), truncation info if any, or a per-file error to record.
-//
-//nolint:revive // result fields preserve the established multi-read partial-success contract.
-func (e *Engine) readMultiReadEntry(path string, entry map[string]interface{}, remainingSource int64) (string, *ContentBlock, *truncationInfo, int64, string, bool, *multiReadError) {
-	// Build per-file args for readFileContent.
-	perFileArgs := make(map[string]interface{})
-	for _, key := range []string{"start_line", "end_line", "tail", "line_numbers", "truncate", "include_checksum", "if_checksum"} {
-		if v, exists := entry[key]; exists {
-			perFileArgs[key] = v
-		}
-	}
+type multiReadEntry struct {
+	text      *readContentResult
+	image     *ContentBlock
+	used      int64
+	checksum  string
+	unchanged bool
+}
 
-	// Sandbox validation.
+func (e *Engine) readMultiReadEntry(path string, entry map[string]any, remainingSource int64, remainingOutput int) (multiReadEntry, *multiReadError) {
+	failed := func(err error) (multiReadEntry, *multiReadError) {
+		detail := errToMultiRead(err)
+		return multiReadEntry{}, &detail
+	}
 	resolved, err := e.checkPathForRead(path)
 	if err != nil {
-		mrErr := errToMultiRead(err)
-		return "", nil, nil, 0, "", false, &mrErr
+		return failed(err)
 	}
 	info, err := e.statForRead(resolved)
 	if err != nil {
-		mrErr := errToMultiRead(err)
-		return "", nil, nil, 0, "", false, &mrErr
+		return failed(err)
 	}
-	ifChecksum, _ := perFileArgs["if_checksum"].(string)
+	ifChecksum := strArg(entry, "if_checksum")
 	if info.Size() > remainingSource && ifChecksum == "" {
-		return "", nil, nil, 0, "", false, &multiReadError{Error: fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20), Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit}
+		return multiReadSourceLimit()
 	}
 
-	// Image/binary detection via the shared detector (same as readFile).
-	if detected, isImage := e.detectIsImage(resolved, path); isImage {
-		if info.Size() > remainingSource {
-			return "", nil, nil, 0, "", false, &multiReadError{Error: fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20), Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit}
+	_, ranged := entry["ranges"]
+	if !ranged {
+		if detected, isImage := e.detectIsImage(resolved, path); isImage {
+			return e.readMultiReadImage(resolved, path, detected, multiReadImageRequest{
+				size: info.Size(), remainingSource: remainingSource, ifChecksum: ifChecksum,
+			})
 		}
-		perFileArgs["include_checksum"] = true
-		imageResult, imageErr := e.readImageFile(resolved, path, detected, perFileArgs)
-		if imageErr != nil {
-			mrErr := errToMultiRead(imageErr)
-			return "", nil, nil, 0, "", false, &mrErr
-		}
-		if imageResult.Text != "" {
-			return "", nil, nil, 0, ifChecksum, true, nil
-		}
-		checksum, _ := imageResult.Meta["sha256"].(string)
-		return "", &imageResult.Content[0], nil, info.Size(), checksum, false, nil
 	}
-
-	// Delegate to shared content reader.
-	cr, err := e.readFileContent(resolved, perFileArgs, false)
+	cr, err := e.readTextWindow(resolved, entry, checksumRequested(entry) || wantsSpanRefs(entry), remainingOutput)
 	if err != nil {
-		mrErr := errToMultiRead(err)
-		return "", nil, nil, 0, "", false, &mrErr
+		return failed(err)
 	}
 	if ifChecksum != "" && ifChecksum == cr.Checksum {
-		return "", nil, nil, 0, cr.Checksum, true, nil
+		return multiReadEntry{checksum: cr.Checksum, unchanged: true}, nil
 	}
 	if info.Size() > remainingSource {
-		return "", nil, nil, 0, "", false, &multiReadError{Error: fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20), Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit}
+		return multiReadSourceLimit()
 	}
+	return multiReadEntry{text: cr, used: info.Size(), checksum: cr.Checksum}, nil
+}
 
-	content, trunc := multiReadTextOutput(entry, cr)
-	return content, nil, trunc, info.Size(), cr.Checksum, false, nil
+type multiReadImageRequest struct {
+	size            int64
+	remainingSource int64
+	ifChecksum      string
+}
+
+func (e *Engine) readMultiReadImage(resolved, path, detected string, request multiReadImageRequest) (multiReadEntry, *multiReadError) {
+	if request.size > request.remainingSource {
+		return multiReadSourceLimit()
+	}
+	args := map[string]any{"include_checksum": true, "if_checksum": request.ifChecksum}
+	result, err := e.readImageFile(resolved, path, detected, args)
+	if err != nil {
+		detail := errToMultiRead(err)
+		return multiReadEntry{}, &detail
+	}
+	if result.Text != "" {
+		return multiReadEntry{checksum: request.ifChecksum, unchanged: true}, nil
+	}
+	checksum, _ := result.Meta["sha256"].(string)
+	return multiReadEntry{image: &result.Content[0], used: request.size, checksum: checksum}, nil
+}
+
+func multiReadSourceLimit() (multiReadEntry, *multiReadError) {
+	return multiReadEntry{}, &multiReadError{
+		Error:      fmt.Sprintf("aggregate source cap exceeded: %d MiB", multiReadSourceCapBytes>>20),
+		Suggestion: "request fewer or smaller files", ErrorCode: ErrCodeResourceLimit,
+	}
 }
 
 func multiReadTextOutput(entry map[string]any, content *readContentResult) (string, *truncationInfo) {
 	text := content.Content + content.ByteHint
-	if !content.Truncated {
-		return text, nil
+	if content.Truncated {
+		return text, content.truncation(entry)
 	}
-	return text, &truncationInfo{
-		Truncated: true, TotalLines: content.TotalLines, OutputLines: content.OutputLines,
-		NextCall: readNextCall(entry, content.NextLine),
-	}
+	return text, nil
 }
 
 // errToMultiRead converts an error (typically ErrWithSuggestion) to a multiReadError.

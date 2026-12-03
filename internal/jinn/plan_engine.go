@@ -12,13 +12,11 @@ import (
 
 var planPhase1ToolAllowlist = map[string]bool{
 	"read_file":    true,
-	"multi_read":   true,
 	"list_dir":     true,
 	"search_files": true,
 	"find_files":   true,
 	"stat_file":    true,
 	"lsp_query":    true,
-	"lsp_batch":    true,
 }
 
 type planExecutionContextKey struct{}
@@ -74,6 +72,8 @@ func planPhase1ToolAllowed(op PlanOp) bool {
 	}
 	action, _ := op.Args["action"].(string)
 	switch op.Tool {
+	case "project":
+		return action == "orient"
 	case "memory":
 		return action == "recall" || action == "list"
 	case "undo":
@@ -172,6 +172,8 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 	currentID := plan.Root
 	var pathTaken []string
 	var transcript []PlanNodeResult
+	bindings := make(planBindingStore)
+	bindingInputs := planBindingInputs(plan)
 	var transcriptBudget planTranscriptBudget
 	edgesEvaluated, edgesMatched := 0, 0
 	executedNodes, executedOperations := 0, 0
@@ -184,13 +186,33 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopMaxDepth, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
 		}
 		node := byID[currentID]
-		if !reservePlanOperations(opCtx, len(node.Commands)) {
+		commands, selections, bindErr := bindings.expand(node)
+		if bindErr != nil {
+			failed := PlanNodeResult{NodeID: currentID, Depth: opCtx.depth + depth, Ops: []PlanOpResult{{Error: bindErr.Error(), ExitCode: 1}}}
+			transcript = append(transcript, failed)
+			pathTaken = append(pathTaken, currentID)
+			if !planTranscriptWithinBudget(transcript, pathTaken, opCtx.depth+depth, edgesEvaluated, edgesMatched) {
+				transcript, pathTaken = fitPlanTranscript(transcript, pathTaken, opCtx.depth+depth, edgesEvaluated, edgesMatched)
+			}
+			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopError, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
+		}
+		if !reservePlanOperations(opCtx, len(commands)) {
 			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopResourceLimit, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
 		}
 		executedNodes++
 		pathTaken = append(pathTaken, currentID)
 
-		nodeResult := PlanNodeResult{NodeID: currentID, Depth: opCtx.depth + depth}
+		nodeResult := PlanNodeResult{NodeID: currentID, Depth: opCtx.depth + depth, Bindings: selections}
+		inputs := bindingInputs[currentID]
+		if len(inputs) != 0 {
+			bindings[currentID] = make([]planBindingResult, len(commands))
+		}
+		var captureErr error
+		capture := func(index int, result PlanOpResult) {
+			if captureErr == nil && inputs[index] {
+				captureErr = bindings.capture(currentID, index, commands[index], result)
+			}
+		}
 		var lastOpResult PlanOpResult
 		blocked := false
 		nodeCtx := context.WithValue(ctx, planExecutionContextKey{}, &planExecutionContext{
@@ -211,11 +233,11 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 			}
 		}
 
-		if node.Parallel && len(node.Commands) > 1 {
-			ops := make([]PlanOpResult, len(node.Commands))
-			blockedFlags := make([]bool, len(node.Commands))
+		if node.Parallel && len(commands) > 1 {
+			ops := make([]PlanOpResult, len(commands))
+			blockedFlags := make([]bool, len(commands))
 			var wg sync.WaitGroup
-			for i, op := range node.Commands {
+			for i, op := range commands {
 				wg.Add(1)
 				go func(i int, op PlanOp) {
 					defer wg.Done()
@@ -223,16 +245,17 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 				}(i, op)
 			}
 			wg.Wait()
-			executedOperations += len(node.Commands)
+			executedOperations += len(commands)
 			for i, b := range blockedFlags {
 				nodeResult.Ops = append(nodeResult.Ops, boundPlanOpResult(ops[i]))
 				lastOpResult = ops[i]
+				capture(i, ops[i])
 				if b {
 					blocked = true
 				}
 			}
 		} else {
-			for _, op := range node.Commands {
+			for i, op := range commands {
 				if ctx.Err() != nil {
 					break
 				}
@@ -240,6 +263,7 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 				executedOperations++
 				nodeResult.Ops = append(nodeResult.Ops, boundPlanOpResult(opRes))
 				lastOpResult = opRes
+				capture(i, opRes)
 				if isBlocked {
 					blocked = true
 					break
@@ -256,6 +280,9 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 			}
 			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopResourceLimit, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
 		}
+		if captureErr != nil {
+			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopResourceLimit, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
+		}
 		if ctx.Err() != nil {
 			return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopAborted, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
 		}
@@ -269,6 +296,11 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 		// with the offending value recorded — the malformed result never
 		// reaches edge routing, so it cannot silently misroute.
 		if node.Expect != nil {
+			if len(commands) == 0 {
+				failed := newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopExpectFailed, edgesEvaluated, edgesMatched, executedNodes, executedOperations)
+				failed.ExpectFailure = &ExpectFailure{Node: currentID, Condition: *node.Expect, Value: "no operations executed (empty binding input)"}
+				return failed, nil
+			}
 			expectOK, expectErr := planEngine.evaluateNodeCondition(&evaluation, *node.Expect)
 			if expectErr != nil {
 				return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopError, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
@@ -286,6 +318,11 @@ func (e *Engine) runPlanTree(ctx context.Context, plan *PlanTree) (result *PlanR
 				return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopAborted, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil
 			}
 			edgesEvaluated++
+			// Empty fan-out has no last result. Only unconditional routing
+			// applies; data, exit and file conditions require an executed op.
+			if len(commands) == 0 && edge.When.Kind != "always" {
+				continue
+			}
 			ok, err := planEngine.evaluateNodeCondition(&evaluation, edge.When)
 			if err != nil {
 				return newPlanRunResult(transcript, pathTaken, opCtx.depth+depth, StopError, edgesEvaluated, edgesMatched, executedNodes, executedOperations), nil

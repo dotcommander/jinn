@@ -37,7 +37,7 @@ func TestWebFetchPersistSnapshotThenWebContent(t *testing.T) {
 		JinaAPIKey:           "local-test",
 	})
 
-	result, _, err := engine.Dispatch(context.Background(), webFetchTool, args(
+	result, _, err := engine.Dispatch(context.Background(), "web", args("action", "fetch",
 		"url", reader.URL+"/target",
 		"persist_snapshot", true,
 	))
@@ -52,21 +52,21 @@ func TestWebFetchPersistSnapshotThenWebContent(t *testing.T) {
 		t.Fatalf("snapshot meta = %#v", result.Meta["snapshot"])
 	}
 
-	content, _, err := engine.Dispatch(context.Background(), webContentTool, args(
+	content, _, err := engine.Dispatch(context.Background(), "web", args("action", "content",
 		"snapshot_id", snapshot.ID,
 	))
 	if err != nil {
-		t.Fatalf("web_content: %v", err)
+		t.Fatalf("web content: %v", err)
 	}
 	if !strings.Contains(content.Text, "Snapshot body line.") {
-		t.Fatalf("web_content text = %q", content.Text)
+		t.Fatalf("web content text = %q", content.Text)
 	}
 	if content.Meta["kind"] != "document" {
-		t.Fatalf("web_content meta = %#v", content.Meta)
+		t.Fatalf("web content meta = %#v", content.Meta)
 	}
 
 	// Unknown ids produce the distinct not-found error.
-	_, _, err = engine.Dispatch(context.Background(), webContentTool, args(
+	_, _, err = engine.Dispatch(context.Background(), "web", args("action", "content",
 		"snapshot_id", "0123456789abcdef0123456789abcdef",
 	))
 	var coded *ErrWithSuggestion
@@ -89,7 +89,7 @@ func TestWebSearchPersistSnapshotAndSummary(t *testing.T) {
 		SearchProvider:       "exa",
 	})
 
-	result, _, err := engine.Dispatch(context.Background(), webSearchTool, args(
+	result, _, err := engine.Dispatch(context.Background(), "web", args("action", "search",
 		"query", "go",
 		"workflow", "extractive_summary",
 		"persist_snapshot", true,
@@ -117,15 +117,15 @@ func TestWebSearchPersistSnapshotAndSummary(t *testing.T) {
 		t.Fatalf("snapshot meta = %#v", result.Meta["snapshot"])
 	}
 
-	content, _, err := engine.Dispatch(context.Background(), webContentTool, args(
+	content, _, err := engine.Dispatch(context.Background(), "web", args("action", "content",
 		"snapshot_id", snapshot.ID,
 		"item", float64(0),
 	))
 	if err != nil {
-		t.Fatalf("web_content: %v", err)
+		t.Fatalf("web content: %v", err)
 	}
 	if !strings.Contains(content.Text, "https://go.dev") {
-		t.Fatalf("web_content text = %q", content.Text)
+		t.Fatalf("web content text = %q", content.Text)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestSourceCheckDispatch(t *testing.T) {
 		ReaderEndpoint:       target.URL,
 	})
 
-	result, _, err := engine.Dispatch(context.Background(), sourceCheckTool, args(
+	result, _, err := engine.Dispatch(context.Background(), "web", args("action", "check",
 		"urls", []any{target.URL + "/page"},
 		"terms", []any{"Rate limits", "absent term"},
 	))
@@ -204,12 +204,12 @@ func TestWebSearchEngineFailures(t *testing.T) {
 				wantHits = 1
 			}
 			e := snapshotEngine(t, cfg)
-			result, _, err := e.Dispatch(t.Context(), webSearchTool, args("query", tc.query, "combine", tc.combine, "persist_snapshot", true))
+			result, _, err := e.Dispatch(t.Context(), "web", args("action", "search", "query", tc.query, "combine", tc.combine, "persist_snapshot", true))
 			if err != nil {
 				t.Fatal(err)
 			}
 			snap := result.Meta["snapshot"].(webfetch.SnapshotInfo)
-			saved, _, err := e.Dispatch(t.Context(), webContentTool, args("snapshot_id", snap.ID))
+			saved, _, err := e.Dispatch(t.Context(), "web", args("action", "content", "snapshot_id", snap.ID))
 			if err != nil {
 				t.Fatal(err)
 			}

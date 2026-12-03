@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/dotcommander/jinn/internal/jinn"
@@ -28,6 +29,10 @@ func newMCPCallError(tool, routeID string, args map[string]any, err error) *prot
 		Tool: tool, RouteID: routeID, Error: err.Error(), ErrorCode: code,
 		Suggestion: suggestion, Retryable: mcpErrorRetryable(code),
 		NextCall: mcpRecoveryCall(tool, args, code),
+	}
+	var detailed *jinn.ErrWithSuggestion
+	if errors.As(err, &detailed) && detailed.NextCall != nil {
+		output.NextCall = detailed.NextCall
 	}
 	result, encodeErr := protocol.NewToolResultStructured(output)
 	if encodeErr != nil {

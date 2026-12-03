@@ -1,6 +1,6 @@
 # Web configuration migration: pi-web-access `web-search.json` → jinn
 
-Jinn web tools read configuration from environment variables and CLI flags
+The Jinn `web` tool reads configuration from environment variables and CLI flags
 (flags override environment, which overrides built-in defaults). Credentials
 are never copied automatically; set each provider key explicitly and rotate
 any key that was shared with another tool.
@@ -9,7 +9,7 @@ any key that was shared with another tool.
 |---|---|---|
 | `searchRouting.providers: ["exa","brave","tavily","gemini"]` | `JINN_WEB_SEARCH_PROVIDER=exa,brave,tavily` | Mapped (Gemini pending a contract probe; see below) |
 | `searchRouting.fallbackOn: [unsupported, transient, quota, network, invalid-response]` | Built-in fallback with normalized categories on each `fallbacks[]` entry | Mapped |
-| `workflow: "auto-summary"` | `web_search` with `workflow: "extractive_summary"` | Partial — deterministic digest, not model synthesis |
+| `workflow: "auto-summary"` | `web` with `action: "search"` and `workflow: "extractive_summary"` | Partial — deterministic digest, not model synthesis |
 | `summaryModel` | None | The caller handles synthesis |
 | `allowBrowserCookies: false` | No cookie import exists; keep unset | Dropped by design |
 | Provider API keys (`braveApiKey`, `exaApiKey`, …) | `BRAVE_API_KEY`, `EXA_API_KEY`, `TAVILY_API_KEY`, `SEARXNG_API_KEY`, `JINA_API_KEY` | Mapped (set explicitly; do not copy secrets) |
@@ -18,11 +18,11 @@ any key that was shared with another tool.
 | Result/content caching | `JINN_WEB_CACHE_TTL`, `JINN_WEB_CACHE_DIR` (URL cache); `JINN_WEB_SNAPSHOT_DIR` (snapshots) | Mapped |
 | `/websearch` curator, `/curator`, Ctrl+Shift+S/W | None | Intentionally dropped — accept loss or keep a thin Pi adapter |
 | `/google-account`, Gemini Web cookies | None | Intentionally dropped |
-| `fetch_content` answer/extract model modes | `web_fetch` `mode: "extract"` (grounded scalars) + caller synthesis | Partial |
+| `fetch_content` answer/extract model modes | `web` with `action: "fetch"`, `mode: "extract"` (grounded scalars) + caller synthesis | Partial |
 | YouTube/local video analysis | None (transcripts deferred) | Deferred — keep pi-web-access or another verified tool |
-| `get_search_content` | `web_content` over `persist_snapshot` results | Mapped (24h TTL, max 50/64MiB) |
-| `source_check` (semantic) | `source_check` (lexical evidence only) | Partial — no semantic verdict |
-| MCP server for other agents | `jinn --mcp --mcp-profile=network` (`jinn_call` exposes the web tools) | Mapped |
+| `get_search_content` | `web` with `action: "content"` over `persist_snapshot` results | Mapped (24h TTL, max 50/64MiB) |
+| `source_check` (semantic) | `web` with `action: "check"` (lexical evidence only) | Partial — no semantic verdict |
+| MCP server for other agents | `jinn --mcp --mcp-profile=network` (`jinn_call` exposes `web`) | Mapped |
 
 ## Notes
 

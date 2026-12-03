@@ -33,6 +33,7 @@ type ErrWithSuggestion struct {
 	Err        error
 	Suggestion string
 	Code       string
+	NextCall   *NextCall
 }
 
 func (e *ErrWithSuggestion) Error() string { return e.Err.Error() }

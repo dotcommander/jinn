@@ -558,6 +558,14 @@ pre:empty::before {
             </select>
           </div>
         </div>
+        <div id="shapeField" class="field" hidden>
+          <label for="shape">Argument shape</label>
+          <select id="shape"></select>
+        </div>
+        <details>
+          <summary>Argument schema</summary>
+          <pre id="argumentSchema"></pre>
+        </details>
         <div id="argsError" class="meta bad" role="alert"></div>
         <textarea id="args" spellcheck="false" aria-label="Tool arguments JSON" aria-describedby="argsError">{}</textarea>
       </div>
@@ -586,26 +594,59 @@ function toolDef(name) {
 function sampleValue(schema, propName) {
   if (!schema) return null;
   if (schema.default !== undefined) return schema.default;
-  if (schema.enum && schema.enum.length) return schema.enum[0];
+  if (schema.enum && schema.enum.length) {
+    if (propName === "action" && schema.enum.includes("symbols")) return "symbols";
+    return schema.enum[0];
+  }
   if (schema.type === "string") {
-    if (propName === "path") return ".";
+    if (propName === "path") return "README.md";
+    if (propName === "url") return "https://example.com";
     if (propName === "pattern") return "TODO";
     if (propName === "command") return "pwd";
-    return "";
+    return "example";
   }
-  if (schema.type === "integer" || schema.type === "number") return 1;
+  if (schema.type === "integer" || schema.type === "number") return schema.minimum ?? 1;
   if (schema.type === "boolean") return false;
   if (schema.type === "array") return [sampleValue(schema.items || {}, "")];
   if (schema.type === "object") return buildSample(schema);
   return null;
 }
 
-function buildSample(params) {
+function sampleShape(params, index = 0) {
+  const branch = params.oneOf && params.oneOf[index];
+  if (!branch) return params;
+  const props = {};
+  for (const [name, schema] of Object.entries(branch.properties || {})) {
+    props[name] = { ...params.properties?.[name], ...schema };
+  }
+  return { ...params, ...branch, properties: props, oneOf: undefined };
+}
+
+function buildSample(params, index = 0) {
+  const shape = sampleShape(params || {}, index);
   const out = {};
-  const props = params && params.properties || {};
-  const required = params && params.required || Object.keys(props).slice(0, 3);
-  for (const name of required) out[name] = sampleValue(props[name], name);
+  const props = shape.properties || {};
+  for (const name of shape.required || []) out[name] = sampleValue(props[name], name);
   return out;
+}
+
+function setSample() {
+  const def = toolDef(el("tool").value);
+  if (!def) return;
+  el("args").value = JSON.stringify(buildSample(def.function.parameters, Number(el("shape").value) || 0), null, 2);
+  clearArgsError();
+}
+
+function populateShapes(params) {
+  el("shape").replaceChildren();
+  const branches = params.oneOf || [];
+  branches.forEach((branch, index) => {
+    const action = branch.properties?.action?.enum;
+    const label = action ? action.join(" / ") : (branch.required || []).join(", ");
+    el("shape").add(new Option(label || "Shape " + (index + 1), index));
+  });
+  el("shapeField").hidden = branches.length < 2;
+  el("argumentSchema").textContent = JSON.stringify(params, null, 2);
 }
 
 function populateTools() {
@@ -636,9 +677,9 @@ function selectTool(name, replaceArgs) {
   const def = toolDef(name);
   el("toolTitle").textContent = name || "Choose your wish";
   el("toolDescription").textContent = def && def.function && def.function.description || "";
-  if (replaceArgs && def) {
-    el("args").value = JSON.stringify(buildSample(def.function.parameters), null, 2);
-    clearArgsError();
+  if (def) {
+    populateShapes(def.function.parameters);
+    if (replaceArgs) setSample();
   }
 }
 
@@ -717,7 +758,8 @@ el("tools").addEventListener("click", event => {
 el("tool").addEventListener("change", event => selectTool(event.target.value, true));
 el("filter").addEventListener("input", filterTools);
 el("args").addEventListener("input", clearArgsError);
-el("sample").addEventListener("click", () => selectTool(el("tool").value, true));
+el("shape").addEventListener("change", setSample);
+el("sample").addEventListener("click", setSample);
 el("format").addEventListener("click", () => {
   const args = validatedArgs();
   if (args) el("args").value = JSON.stringify(args, null, 2);

@@ -226,9 +226,9 @@ func (p *renderProxy) serveConnect(w http.ResponseWriter, req *http.Request) {
 	forwardProxyTunnel(req.Context(), proxyTunnelParams{upstream: upstream, downstream: downstream, buffered: rw.Reader, budget: p.budget, idle: renderProxyTunnelIdleTimeout})
 }
 
-func proxyTunnelCopy(errCh chan<- error, dst io.Writer, src io.Reader, budget *proxyBudget) {
-	_, err := io.Copy(dst, &budgetReader{reader: src, budget: budget})
-	errCh <- err
+func proxyTunnelCopy(done chan<- struct{}, dst io.Writer, src io.Reader, budget *proxyBudget) {
+	_, _ = io.Copy(dst, &budgetReader{reader: src, budget: budget})
+	done <- struct{}{}
 }
 
 func (p *renderProxy) reject(w http.ResponseWriter, err error) {
