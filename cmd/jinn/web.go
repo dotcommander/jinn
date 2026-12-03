@@ -316,10 +316,16 @@ func renderWebFetchProjection(out io.Writer, doc webfetch.Document, asJSON bool,
 func renderWebSearch(out io.Writer, result webfetch.SearchResponse, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(out).Encode(struct {
-			OK      bool                    `json:"ok"`
-			Query   string                  `json:"query"`
-			Results []webfetch.SearchResult `json:"results"`
-		}{true, result.Query, result.Results})
+			OK             bool                           `json:"ok"`
+			Query          string                         `json:"query"`
+			Results        []webfetch.SearchResult        `json:"results"`
+			EngineFailures []webfetch.SearchEngineFailure `json:"engine_failures,omitempty"`
+		}{true, result.Query, result.Results, result.EngineFailures})
+	}
+	for _, failure := range result.EngineFailures {
+		if _, err := fmt.Fprintf(out, "%s reported %s: %s\n", failure.Provider, failure.Engine, failure.Reason); err != nil {
+			return err
+		}
 	}
 	if len(result.Results) == 0 {
 		_, err := fmt.Fprintln(out, "No results.")

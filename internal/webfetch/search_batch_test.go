@@ -64,7 +64,7 @@ func TestSearchBatchPartialFailurePreservesSuccesses(t *testing.T) {
 		searchChain: []searchProvider{
 			chainStubProvider{providerName: providerBrave, err: newCodedError(errors.New("boom"), ErrorCodeRateLimited, "retry later")},
 		},
-		searchTimeout: time.Minute,
+		requestTimeout: time.Minute,
 	}
 	// A chain stub cannot vary per query; use it to prove one failing
 	// query does not discard batch structure, then a succeeding stub.
@@ -81,8 +81,8 @@ func TestSearchBatchPartialFailurePreservesSuccesses(t *testing.T) {
 		}
 	}
 	succeeding := &Service{
-		searchChain:   []searchProvider{chainStubProvider{providerName: providerExa, results: []SearchResult{{Title: "Hit", URL: "https://example.com/x"}}}},
-		searchTimeout: time.Minute,
+		searchChain:    []searchProvider{chainStubProvider{providerName: providerExa, results: []SearchResult{{Title: "Hit", URL: "https://example.com/x"}}}},
+		requestTimeout: time.Minute,
 	}
 	resp, err = succeeding.Search(context.Background(), SearchRequest{Queries: []string{"a", "b"}})
 	if err != nil {
@@ -111,7 +111,7 @@ func TestSearchProviderSelectionFiltersChain(t *testing.T) {
 			chainStubProvider{providerName: providerBrave, err: newCodedError(errors.New("no key"), ErrorCodeMissingAPIKey, "set key")},
 			chainStubProvider{providerName: providerExa, results: []SearchResult{{Title: "Hit", URL: "https://example.com/y"}}},
 		},
-		searchTimeout: time.Minute,
+		requestTimeout: time.Minute,
 	}
 	resp, err := service.Search(context.Background(), SearchRequest{Query: "go", Providers: []string{"exa"}})
 	if err != nil {
@@ -138,7 +138,7 @@ func TestFallbackCategoriesAreNormalized(t *testing.T) {
 			chainStubProvider{providerName: providerExa, err: newCodedError(errors.New("quota"), ErrorCodeRateLimited, "retry later")},
 			chainStubProvider{providerName: providerTavily, results: []SearchResult{{Title: "Hit", URL: "https://example.com/z"}}},
 		},
-		searchTimeout: time.Minute,
+		requestTimeout: time.Minute,
 	}
 	resp, err := service.Search(context.Background(), SearchRequest{Query: "go"})
 	if err != nil {

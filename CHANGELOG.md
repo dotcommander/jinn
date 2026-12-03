@@ -7,6 +7,17 @@ and jinn adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
+### Added
+
+- Search reports which SearXNG engines failed on a zero-hit attempt. Diagnostics remain available after fallback, in batched results, and in saved snapshots.
+
+### Fixed
+
+- Web fetch applies one timeout across retries, browser rendering, and reader fallbacks.
+- Automatic rendering keeps usable static content when rendered extraction is empty or shows a suspected challenge.
+
 ## [0.18.0] - 2026-12-02
 
 ### Added

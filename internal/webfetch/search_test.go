@@ -14,8 +14,8 @@ type stubSearchProvider struct {
 
 func (p stubSearchProvider) name() string { return "stub" }
 
-func (p stubSearchProvider) search(context.Context, SearchRequest) ([]SearchResult, error) {
-	return p.results, nil
+func (p stubSearchProvider) search(context.Context, SearchRequest) (providerSearchResult, error) {
+	return providerSearchResult{hits: p.results}, nil
 }
 
 func TestParseSearchRequestDefaultsAndNormalizes(t *testing.T) {

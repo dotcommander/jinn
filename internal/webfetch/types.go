@@ -187,7 +187,8 @@ type SearchResponse struct {
 	// with the reason (error code, "empty", or "domain-miss") and the
 	// normalized routing category (unsupported, transient, quota,
 	// network, invalid_response, or empty).
-	Fallbacks []SearchFallback `json:"fallbacks,omitempty"`
+	Fallbacks      []SearchFallback      `json:"fallbacks,omitempty"`
+	EngineFailures []SearchEngineFailure `json:"engine_failures,omitempty"`
 	// Combine reports whether the results were fused from several backends.
 	Combine bool `json:"combine,omitempty"`
 	// Queries holds per-query outcomes for batched searches. When set,
@@ -200,13 +201,22 @@ type SearchResponse struct {
 
 // SearchQueryOutcome is one query result inside a batched search.
 type SearchQueryOutcome struct {
-	Query     string           `json:"query"`
-	Provider  string           `json:"provider,omitempty"`
-	Results   []SearchResult   `json:"results"`
-	Fallbacks []SearchFallback `json:"fallbacks,omitempty"`
-	Error     string           `json:"error,omitempty"`
+	Query          string                `json:"query"`
+	Provider       string                `json:"provider,omitempty"`
+	Results        []SearchResult        `json:"results"`
+	Fallbacks      []SearchFallback      `json:"fallbacks,omitempty"`
+	EngineFailures []SearchEngineFailure `json:"engine_failures,omitempty"`
+	Error          string                `json:"error,omitempty"`
 	// Summary is the extractive digest for this query when requested.
 	Summary *SearchSummary `json:"summary,omitempty"`
+}
+
+// SearchEngineFailure describes an engine a provider reported as unresponsive
+// on a zero-hit attempt. Provider identifies that attempt even after fallback.
+type SearchEngineFailure struct {
+	Provider string `json:"provider"`
+	Engine   string `json:"engine"`
+	Reason   string `json:"reason"`
 }
 
 // SearchFallback records one provider that did not answer a search.

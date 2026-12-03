@@ -32,15 +32,16 @@ const (
 
 // Snapshot is one stored search or document result.
 type Snapshot struct {
-	ID        string           `json:"id"`
-	Kind      string           `json:"kind"`
-	CreatedAt time.Time        `json:"created_at"`
-	ExpiresAt time.Time        `json:"expires_at"`
-	Digest    string           `json:"digest"`
-	Query     string           `json:"query,omitempty"`
-	Provider  string           `json:"provider,omitempty"`
-	Results   []SearchResult   `json:"results,omitempty"`
-	Fallbacks []SearchFallback `json:"fallbacks,omitempty"`
+	ID             string                `json:"id"`
+	Kind           string                `json:"kind"`
+	CreatedAt      time.Time             `json:"created_at"`
+	ExpiresAt      time.Time             `json:"expires_at"`
+	Digest         string                `json:"digest"`
+	Query          string                `json:"query,omitempty"`
+	Provider       string                `json:"provider,omitempty"`
+	Results        []SearchResult        `json:"results,omitempty"`
+	Fallbacks      []SearchFallback      `json:"fallbacks,omitempty"`
+	EngineFailures []SearchEngineFailure `json:"engine_failures,omitempty"`
 	// Queries carries per-query outcomes for batched searches.
 	Queries  []SearchQueryOutcome `json:"queries,omitempty"`
 	Document *Document            `json:"document,omitempty"`
@@ -146,26 +147,28 @@ func (s *Service) SaveSearchSnapshot(resp SearchResponse) SnapshotInfo {
 		return SnapshotInfo{Kind: snapshotKindSearch, Status: "unavailable"}
 	}
 	payload, err := json.Marshal(struct {
-		Query     string               `json:"query"`
-		Provider  string               `json:"provider"`
-		Results   []SearchResult       `json:"results"`
-		Fallbacks []SearchFallback     `json:"fallbacks"`
-		Queries   []SearchQueryOutcome `json:"queries"`
-	}{resp.Query, resp.Provider, resp.Results, resp.Fallbacks, resp.Queries})
+		Query          string                `json:"query"`
+		Provider       string                `json:"provider"`
+		Results        []SearchResult        `json:"results"`
+		Fallbacks      []SearchFallback      `json:"fallbacks"`
+		EngineFailures []SearchEngineFailure `json:"engine_failures,omitempty"`
+		Queries        []SearchQueryOutcome  `json:"queries"`
+	}{resp.Query, resp.Provider, resp.Results, resp.Fallbacks, resp.EngineFailures, resp.Queries})
 	if err != nil {
 		return SnapshotInfo{Kind: snapshotKindSearch, Status: "unavailable"}
 	}
 	now := time.Now().UTC()
 	snap := Snapshot{
-		Kind:      snapshotKindSearch,
-		CreatedAt: now,
-		ExpiresAt: now.Add(s.snapshots.ttl),
-		Digest:    snapshotDigest(snapshotKindSearch, payload),
-		Query:     resp.Query,
-		Provider:  resp.Provider,
-		Results:   resp.Results,
-		Fallbacks: resp.Fallbacks,
-		Queries:   resp.Queries,
+		Kind:           snapshotKindSearch,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(s.snapshots.ttl),
+		Digest:         snapshotDigest(snapshotKindSearch, payload),
+		Query:          resp.Query,
+		Provider:       resp.Provider,
+		Results:        resp.Results,
+		Fallbacks:      resp.Fallbacks,
+		EngineFailures: resp.EngineFailures,
+		Queries:        resp.Queries,
 	}
 	if err := s.snapshots.store(&snap); err != nil {
 		return SnapshotInfo{Kind: snapshotKindSearch, Status: "unavailable"}

@@ -105,13 +105,14 @@ func (e *Engine) dispatchWebSearch(ctx context.Context, args map[string]any) (*T
 		return nil, mapWebError(err)
 	}
 	text, err := json.Marshal(struct {
-		Query     string                        `json:"query"`
-		Provider  string                        `json:"provider,omitempty"`
-		Results   []webfetch.SearchResult       `json:"results"`
-		Fallbacks []webfetch.SearchFallback     `json:"fallbacks,omitempty"`
-		Queries   []webfetch.SearchQueryOutcome `json:"queries,omitempty"`
-		Summary   *webfetch.SearchSummary       `json:"summary,omitempty"`
-	}{Query: result.Query, Provider: result.Provider, Results: result.Results, Fallbacks: result.Fallbacks, Queries: result.Queries, Summary: result.Summary})
+		Query          string                         `json:"query"`
+		Provider       string                         `json:"provider,omitempty"`
+		Results        []webfetch.SearchResult        `json:"results"`
+		Fallbacks      []webfetch.SearchFallback      `json:"fallbacks,omitempty"`
+		EngineFailures []webfetch.SearchEngineFailure `json:"engine_failures,omitempty"`
+		Queries        []webfetch.SearchQueryOutcome  `json:"queries,omitempty"`
+		Summary        *webfetch.SearchSummary        `json:"summary,omitempty"`
+	}{Query: result.Query, Provider: result.Provider, Results: result.Results, Fallbacks: result.Fallbacks, EngineFailures: result.EngineFailures, Queries: result.Queries, Summary: result.Summary})
 	if err != nil {
 		return nil, fmt.Errorf("encode web search result: %w", err)
 	}
@@ -184,12 +185,13 @@ func webContentSearchResult(snap webfetch.Snapshot, meta map[string]any, args ma
 		meta["matches"] = len(results)
 	}
 	text, marshalErr := json.Marshal(struct {
-		Query     string                        `json:"query"`
-		Provider  string                        `json:"provider,omitempty"`
-		Results   []webfetch.SearchResult       `json:"results"`
-		Fallbacks []webfetch.SearchFallback     `json:"fallbacks,omitempty"`
-		Queries   []webfetch.SearchQueryOutcome `json:"queries,omitempty"`
-	}{Query: snap.Query, Provider: snap.Provider, Results: results, Fallbacks: snap.Fallbacks, Queries: snap.Queries})
+		Query          string                         `json:"query"`
+		Provider       string                         `json:"provider,omitempty"`
+		Results        []webfetch.SearchResult        `json:"results"`
+		Fallbacks      []webfetch.SearchFallback      `json:"fallbacks,omitempty"`
+		EngineFailures []webfetch.SearchEngineFailure `json:"engine_failures,omitempty"`
+		Queries        []webfetch.SearchQueryOutcome  `json:"queries,omitempty"`
+	}{Query: snap.Query, Provider: snap.Provider, Results: results, Fallbacks: snap.Fallbacks, EngineFailures: snap.EngineFailures, Queries: snap.Queries})
 	if marshalErr != nil {
 		return nil, fmt.Errorf("encode snapshot search result: %w", marshalErr)
 	}

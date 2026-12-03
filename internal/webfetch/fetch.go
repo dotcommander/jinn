@@ -23,10 +23,10 @@ type Service struct {
 	searchChain []searchProvider
 	// interceptors are the per-request URL specialists (e.g. GitHub) checked
 	// before the generic fetch; fresh state is read per request, never cached.
-	interceptors  []urlInterceptor
-	searchTimeout time.Duration
-	searchConfig  error
-	cache         *urlCache
+	interceptors   []urlInterceptor
+	requestTimeout time.Duration
+	searchConfig   error
+	cache          *urlCache
 	// snapshots is the durable opt-in result store (slice 1); nil when no
 	// snapshot directory could be derived, in which case persistence
 	// reports "unavailable" without failing retrieval.
@@ -115,17 +115,17 @@ func NewService(cfg Config) *Service {
 		}
 	}
 	return &Service{
-		client:        *client,
-		reader:        readerProvider{client: client, endpoint: readerEndpoint, apiKey: cfg.JinaAPIKey},
-		readerMode:    readerMode,
-		search:        search,
-		interceptors:  []urlInterceptor{&githubInterceptor{client: client, apiEndpoint: githubAPIEndpoint(cfg), token: resolveGitHubToken(cfg)}},
-		searchChain:   searchChain,
-		searchTimeout: timeout,
-		searchConfig:  searchConfig,
-		cache:         newURLCache(cfg.URLCacheTTL, cfg.URLCacheDir, maxBodyBytes),
-		snapshots:     newSnapshotStore(resolveSnapshotDir(cfg), cfg.SnapshotTTL),
-		renderFactory: newChromedpRenderer,
+		client:         *client,
+		reader:         readerProvider{client: client, endpoint: readerEndpoint, apiKey: cfg.JinaAPIKey},
+		readerMode:     readerMode,
+		search:         search,
+		interceptors:   []urlInterceptor{&githubInterceptor{client: client, apiEndpoint: githubAPIEndpoint(cfg), token: resolveGitHubToken(cfg)}},
+		searchChain:    searchChain,
+		requestTimeout: timeout,
+		searchConfig:   searchConfig,
+		cache:          newURLCache(cfg.URLCacheTTL, cfg.URLCacheDir, maxBodyBytes),
+		snapshots:      newSnapshotStore(resolveSnapshotDir(cfg), cfg.SnapshotTTL),
+		renderFactory:  newChromedpRenderer,
 		renderConfig: rendererConfig{
 			Timeout:              renderTimeout,
 			MaxConcurrency:       renderMaxConcurrency,
@@ -142,7 +142,21 @@ func NewService(cfg Config) *Service {
 // Fetch retrieves and normalizes one URL according to the requested reader and render policy.
 // Successful documents carry the standardized Outcome taxonomy (slice 5).
 func (s *Service) Fetch(ctx context.Context, req FetchRequest) (Document, error) {
+	if s == nil {
+		return Document{}, newCodedError(errors.New("webfetch service is nil"), ErrorCodeInvalidArgument, "initialize the webfetch service before calling Fetch")
+	}
+	if s.requestTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.requestTimeout)
+		defer cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return Document{}, codeContextError(err)
+	}
 	doc, err := s.fetch(ctx, req)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Document{}, codeContextError(ctxErr)
+	}
 	if err == nil {
 		doc.Outcome = OutcomeForDocument(doc)
 	}
@@ -151,9 +165,6 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (Document, error)
 
 //nolint:gocognit,gocyclo,revive // branchy by design; splitting would scatter one sequential algorithm
 func (s *Service) fetch(ctx context.Context, req FetchRequest) (Document, error) {
-	if s == nil {
-		return Document{}, newCodedError(errors.New("webfetch service is nil"), ErrorCodeInvalidArgument, "initialize the webfetch service before calling Fetch")
-	}
 	target, err := validateTarget(req.URL, s.client.allowPrivateNetworks)
 	if err != nil {
 		return Document{}, err
@@ -211,7 +222,7 @@ func (s *Service) fetch(ctx context.Context, req FetchRequest) (Document, error)
 	if fetchErr != nil {
 		return Document{}, fetchErr
 	}
-	if s.cache != nil {
+	if s.cache != nil && ctx.Err() == nil {
 		s.cache.store(target.String(), readerMode, s.reader.endpoint, doc, renderOptions.Mode, renderOptions.Wait)
 	}
 	return doc, nil
@@ -257,36 +268,55 @@ func (s *Service) fetchWithRender(ctx context.Context, target *url.URL, readerMo
 	}
 }
 
-//nolint:nestif // Auto rendering keeps its static, rendered, and safe-fallback order explicit.
 func (s *Service) fetchRenderedDefuddle(ctx context.Context, target *url.URL, options renderOptions) (Document, error) {
 	if options.Mode == RenderModeAuto {
 		staticPage, err := s.reader.fetchDefuddleHTML(ctx, target)
 		if err != nil {
 			return Document{}, err
 		}
-		if classifyHTML(staticPage.HTML) != shellClassLikely {
-			return parseDefuddleHTML(ctx, target, staticPage)
-		}
-		page, renderErr := s.render(ctx, target, options)
-		if renderErr == nil {
-			return parseDefuddleHTML(ctx, target, defuddleHTMLFromRendered(page))
-		}
-		if ctx.Err() != nil {
-			return Document{}, codeContextError(ctx.Err())
-		}
-		staticPage.Warnings = []string{renderWarning(renderErr)}
-		doc, parseErr := parseDefuddleHTML(ctx, target, staticPage)
-		if parseErr == nil {
-			return doc, nil
-		}
-		return Document{}, renderErr
+		return s.extractWithAutoRender(ctx, target, options, staticPage)
 	}
-
 	page, err := s.render(ctx, target, options)
 	if err != nil {
 		return Document{}, err
 	}
 	return parseDefuddleHTML(ctx, target, defuddleHTMLFromRendered(page))
+}
+
+// Both local and automatic readers compare the same two extractions. Only
+// parse the saved HTML when it is the primary source or rendering fell short.
+func (s *Service) extractWithAutoRender(ctx context.Context, target *url.URL, options renderOptions, staticPage defuddleHTML) (Document, error) {
+	if classifyHTML(staticPage.HTML) != shellClassLikely {
+		return parseDefuddleHTML(ctx, target, staticPage)
+	}
+	page, renderErr := s.render(ctx, target, options)
+	var rendered Document
+	var outcome string
+	if renderErr == nil {
+		rendered, renderErr = parseDefuddleHTML(ctx, target, defuddleHTMLFromRendered(page))
+		if renderErr == nil {
+			outcome = OutcomeForDocument(rendered)
+			if outcome == OutcomeContent {
+				return rendered, nil
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Document{}, codeContextError(err)
+	}
+	static, staticErr := parseDefuddleHTML(ctx, target, staticPage)
+	if staticErr != nil {
+		return rendered, renderErr
+	}
+	if renderErr != nil {
+		static.Warnings = append(static.Warnings, renderWarning(renderErr))
+		return static, nil
+	}
+	if OutcomeForDocument(static) == OutcomeContent {
+		static.Warnings = append(static.Warnings, "render fallback: rendered extraction classified as "+outcome+"; kept static content")
+		return static, nil
+	}
+	return rendered, nil
 }
 
 //nolint:gocognit,gocyclo,nestif,revive // The fallback ladder is ordered policy and must remain visible in one place.
@@ -316,22 +346,8 @@ func (s *Service) fetchRenderedAuto(ctx context.Context, target *url.URL, option
 
 	staticPage, staticErr := s.reader.fetchDefuddleHTML(ctx, target)
 	if staticErr == nil {
-		if classifyHTML(staticPage.HTML) != shellClassLikely {
-			if doc, parseErr := parseDefuddleHTML(ctx, target, staticPage); parseErr == nil {
-				return doc, nil
-			}
-		} else if page, renderErr := s.render(ctx, target, options); renderErr == nil {
-			if doc, parseErr := parseDefuddleHTML(ctx, target, defuddleHTMLFromRendered(page)); parseErr == nil {
-				return doc, nil
-			}
-		} else {
-			if ctx.Err() != nil {
-				return Document{}, codeContextError(ctx.Err())
-			}
-			staticPage.Warnings = []string{renderWarning(renderErr)}
-			if doc, parseErr := parseDefuddleHTML(ctx, target, staticPage); parseErr == nil {
-				return doc, nil
-			}
+		if doc, err := s.extractWithAutoRender(ctx, target, options, staticPage); err == nil {
+			return doc, nil
 		}
 	}
 	if ctx.Err() != nil {

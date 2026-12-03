@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dotcommander/jinn/internal/webfetch"
@@ -164,5 +165,77 @@ func TestSourceCheckDispatch(t *testing.T) {
 	}
 	if decoded.Sources[0].Terms[0].Status != "exact_match" || decoded.Sources[0].Terms[1].Status != "not_found" {
 		t.Fatalf("terms = %+v", decoded.Sources[0].Terms)
+	}
+}
+
+func TestWebSearchEngineFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, query                    string
+		fallback, combine, wantFailure bool
+	}{
+		{name: "clean empty", query: "clean"},
+		{name: "terminal timeout", query: "timeout", wantFailure: true},
+		{name: "clean fallback", query: "clean", fallback: true},
+		{name: "timeout then fallback", query: "timeout", fallback: true, wantFailure: true},
+		{name: "combined search", query: "timeout", fallback: true, combine: true, wantFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var searxCalls, braveCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/searxng":
+					searxCalls.Add(1)
+					if r.URL.Query().Get("q") == "timeout" {
+						_, _ = w.Write([]byte(`{"results":[],"unresponsive_engines":[null,["short"],["example-engine","timeout"]]}`))
+					} else {
+						_, _ = w.Write([]byte(`{"results":[]}`))
+					}
+				case "/brave":
+					braveCalls.Add(1)
+					_, _ = w.Write([]byte(`{"web":{"results":[{"url":"https://example.com/result","title":"Hit"}]}}`))
+				}
+			}))
+			t.Cleanup(server.Close)
+			cfg := webfetch.Config{AllowPrivateNetworks: true, SearchProvider: "searxng", SearXNGSearchEndpoint: server.URL + "/searxng", SearchEndpoint: server.URL + "/brave", BraveAPIKey: "test"}
+			var wantHits int
+			if tc.fallback {
+				cfg.SearchProvider = "searxng,brave"
+				wantHits = 1
+			}
+			e := snapshotEngine(t, cfg)
+			result, _, err := e.Dispatch(t.Context(), webSearchTool, args("query", tc.query, "combine", tc.combine, "persist_snapshot", true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := result.Meta["snapshot"].(webfetch.SnapshotInfo)
+			saved, _, err := e.Dispatch(t.Context(), webContentTool, args("snapshot_id", snap.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range []string{result.Text, saved.Text} {
+				var resp webfetch.SearchResponse
+				if err := json.Unmarshal([]byte(text), &resp); err != nil {
+					t.Fatal(err)
+				}
+				if len(resp.Results) != wantHits || (wantHits == 1 && resp.Results[0].URL != "https://example.com/result") {
+					t.Fatalf("hits: %s", text)
+				}
+				if tc.fallback && (len(resp.Fallbacks) != 1 || resp.Fallbacks[0].Provider != "searxng" || resp.Fallbacks[0].Category != "empty") {
+					t.Fatalf("fallback: %s", text)
+				}
+				if tc.wantFailure {
+					want := webfetch.SearchEngineFailure{Provider: "searxng", Engine: "example-engine", Reason: "timeout"}
+					if len(resp.EngineFailures) != 1 || resp.EngineFailures[0] != want {
+						t.Fatalf("engine failure: %s", text)
+					}
+				} else if strings.Contains(text, "\"engine_failures\"") {
+					t.Fatalf("unexpected diagnostics: %s", text)
+				}
+			}
+			if searxCalls.Load() != 1 || int(braveCalls.Load()) != wantHits {
+				t.Fatalf("unexpected provider calls: searxng=%d brave=%d", searxCalls.Load(), braveCalls.Load())
+			}
+		})
 	}
 }

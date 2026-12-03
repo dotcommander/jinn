@@ -15,8 +15,8 @@ type chainStubProvider struct {
 
 func (p chainStubProvider) name() string { return p.providerName }
 
-func (p chainStubProvider) search(context.Context, SearchRequest) ([]SearchResult, error) {
-	return p.results, p.err
+func (p chainStubProvider) search(context.Context, SearchRequest) (providerSearchResult, error) {
+	return providerSearchResult{hits: p.results}, p.err
 }
 
 // Discriminating check (pi-web-access adoption): a first provider returning
@@ -29,7 +29,7 @@ func TestSearchFallsBackOnEmpty(t *testing.T) {
 			chainStubProvider{providerName: providerBrave, results: nil},
 			chainStubProvider{providerName: providerExa, results: []SearchResult{{Title: "Hit", URL: "https://example.com/a"}}},
 		},
-		searchTimeout: time.Minute,
+		requestTimeout: time.Minute,
 	}
 	response, err := service.Search(context.Background(), SearchRequest{Query: "go", IncludeDomains: []string{"example.com"}})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestSearchFallsBackOnError(t *testing.T) {
 			chainStubProvider{providerName: providerBrave, err: newCodedError(errors.New("quota"), ErrorCodeRateLimited, "retry later")},
 			chainStubProvider{providerName: providerExa, results: []SearchResult{{Title: "Hit", URL: "https://example.com/b"}}},
 		},
-		searchTimeout: time.Minute,
+		requestTimeout: time.Minute,
 	}
 	response, err := service.Search(context.Background(), SearchRequest{Query: "go"})
 	if err != nil {
@@ -67,8 +67,8 @@ func TestSearchFallsBackOnError(t *testing.T) {
 func TestSearchSingleProviderEmptyIsNotAnError(t *testing.T) {
 	t.Parallel()
 	service := &Service{
-		searchChain:   []searchProvider{chainStubProvider{providerName: providerBrave}},
-		searchTimeout: time.Minute,
+		searchChain:    []searchProvider{chainStubProvider{providerName: providerBrave}},
+		requestTimeout: time.Minute,
 	}
 	response, err := service.Search(context.Background(), SearchRequest{Query: "go"})
 	if err != nil {

@@ -10,9 +10,14 @@ import (
 	"strings"
 )
 
+type providerSearchResult struct {
+	hits           []SearchResult
+	engineFailures []SearchEngineFailure
+}
+
 type searchProvider interface {
 	name() string
-	search(context.Context, SearchRequest) ([]SearchResult, error)
+	search(context.Context, SearchRequest) (providerSearchResult, error)
 }
 
 type braveProvider struct {
@@ -23,28 +28,28 @@ type braveProvider struct {
 
 func (p braveProvider) name() string { return providerBrave }
 
-func (p braveProvider) search(ctx context.Context, req SearchRequest) ([]SearchResult, error) {
+func (p braveProvider) search(ctx context.Context, req SearchRequest) (providerSearchResult, error) {
 	query := strings.TrimSpace(req.Query)
 	if query == "" {
-		return nil, newCodedError(errors.New("search query is required"), ErrorCodeInvalidArgument, "provide a non-empty search query")
+		return providerSearchResult{}, newCodedError(errors.New("search query is required"), ErrorCodeInvalidArgument, "provide a non-empty search query")
 	}
 	if strings.TrimSpace(p.apiKey) == "" {
-		return nil, newCodedError(errors.New("BRAVE_API_KEY is required for search"), ErrorCodeMissingAPIKey, "set BRAVE_API_KEY before using the search command")
+		return providerSearchResult{}, newCodedError(errors.New("BRAVE_API_KEY is required for search"), ErrorCodeMissingAPIKey, "set BRAVE_API_KEY before using the search command")
 	}
 	if err := rejectBraveOptions(req); err != nil {
-		return nil, err
+		return providerSearchResult{}, err
 	}
 	limit := req.Limit
 	if limit == 0 {
 		limit = DefaultSearchLimit
 	}
 	if limit < 1 || limit > MaxSearchLimit {
-		return nil, newCodedError(fmt.Errorf("search limit must be between 1 and %d", MaxSearchLimit), ErrorCodeInvalidArgument, fmt.Sprintf("choose a limit from 1 to %d", MaxSearchLimit))
+		return providerSearchResult{}, newCodedError(fmt.Errorf("search limit must be between 1 and %d", MaxSearchLimit), ErrorCodeInvalidArgument, fmt.Sprintf("choose a limit from 1 to %d", MaxSearchLimit))
 	}
 
 	endpoint, err := url.Parse(p.endpoint)
 	if err != nil {
-		return nil, newCodedError(fmt.Errorf("parse search endpoint: %w", err), ErrorCodeInvalidArgument, "configure a valid search endpoint")
+		return providerSearchResult{}, newCodedError(fmt.Errorf("parse search endpoint: %w", err), ErrorCodeInvalidArgument, "configure a valid search endpoint")
 	}
 	params := endpoint.Query()
 	params.Set("q", braveSearchQuery(query, req.IncludeDomains))
@@ -56,12 +61,12 @@ func (p braveProvider) search(ctx context.Context, req SearchRequest) ([]SearchR
 	headers.Set("X-Subscription-Token", strings.TrimSpace(p.apiKey))
 	resp, err := p.client.Get(ctx, endpoint.String(), headers)
 	if err != nil {
-		return nil, fmt.Errorf("search request: %w", err)
+		return providerSearchResult{}, fmt.Errorf("search request: %w", err)
 	}
 
 	var payload braveSearchResponse
 	if err := decodeJSON(resp.Body, &payload, "search"); err != nil {
-		return nil, err
+		return providerSearchResult{}, err
 	}
 	results := make([]SearchResult, 0, len(payload.Web.Results))
 	for _, result := range payload.Web.Results {
@@ -72,7 +77,7 @@ func (p braveProvider) search(ctx context.Context, req SearchRequest) ([]SearchR
 			Highlights:  braveHighlights(req.IncludeHighlights, result.Description),
 		})
 	}
-	return results, nil
+	return providerSearchResult{hits: results}, nil
 }
 
 func rejectBraveOptions(req SearchRequest) error {
@@ -172,9 +177,9 @@ func (s *Service) Search(ctx context.Context, req SearchRequest) (SearchResponse
 		}
 		chain = filtered
 	}
-	if s.searchTimeout > 0 {
+	if s.requestTimeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, s.searchTimeout)
+		ctx, cancel = context.WithTimeout(ctx, s.requestTimeout)
 		defer cancel()
 	}
 	if len(validated.Queries) > 0 {
@@ -206,6 +211,7 @@ func (s *Service) searchBatch(ctx context.Context, chain []searchProvider, req S
 			outcome.Provider = resp.Provider
 			outcome.Results = resp.Results
 			outcome.Fallbacks = resp.Fallbacks
+			outcome.EngineFailures = resp.EngineFailures
 			if req.Workflow == SearchWorkflowExtractiveSummary {
 				outcome.Summary = extractiveSummary(resp.Results)
 			}
@@ -248,16 +254,20 @@ func (s *Service) searchOne(ctx context.Context, chain []searchProvider, validat
 		return s.combineSearch(ctx, chain, validated)
 	}
 	var fallbacks []SearchFallback
+	var failures []SearchEngineFailure
 	for i, provider := range chain {
-		results, searchErr := provider.search(ctx, validated)
+		attempt, searchErr := provider.search(ctx, validated)
+		results := attempt.hits
+		failures = append(failures, attempt.engineFailures...)
 		last := i == len(chain)-1
 		switch {
 		case searchErr == nil && len(results) > 0:
 			return SearchResponse{
-				Query:     validated.Query,
-				Provider:  provider.name(),
-				Results:   normalizeSearchResults(results, validated.Limit),
-				Fallbacks: fallbacks,
+				Query:          validated.Query,
+				Provider:       provider.name(),
+				Results:        normalizeSearchResults(results, validated.Limit),
+				Fallbacks:      fallbacks,
+				EngineFailures: failures,
 			}, nil
 		case searchErr != nil:
 			if last {
@@ -266,7 +276,7 @@ func (s *Service) searchOne(ctx context.Context, chain []searchProvider, validat
 			fallbacks = append(fallbacks, SearchFallback{Provider: provider.name(), Reason: searchErrorReason(searchErr), Category: searchFallbackCategory(searchErr)})
 		default: // empty results
 			if last {
-				return SearchResponse{Query: validated.Query, Provider: provider.name(), Results: []SearchResult{}, Fallbacks: fallbacks}, nil
+				return SearchResponse{Query: validated.Query, Provider: provider.name(), Results: []SearchResult{}, Fallbacks: fallbacks, EngineFailures: failures}, nil
 			}
 			reason := "empty"
 			if len(validated.IncludeDomains) > 0 {

@@ -23,9 +23,10 @@ func combineCeil(limit int) int {
 
 // backendCombineResults holds one backend's contribution to a combine search.
 type backendCombineResults struct {
-	backend string
-	results []SearchResult
-	err     error
+	backend        string
+	results        []SearchResult
+	engineFailures []SearchEngineFailure
+	err            error
 }
 
 // combineSearch runs the ordered chain in targeted batches: it stops once
@@ -37,6 +38,7 @@ func (s *Service) combineSearch(ctx context.Context, chain []searchProvider, req
 	perBackend := combineCeil(req.Limit)
 	var collected []backendCombineResults
 	var fallbacks []SearchFallback
+	var failures []SearchEngineFailure
 	cursor := 0
 	for len(collected) < targetUsable && cursor < len(chain) {
 		needed := targetUsable - len(collected)
@@ -50,17 +52,18 @@ func (s *Service) combineSearch(ctx context.Context, chain []searchProvider, req
 		results := make([]backendCombineResults, len(batch))
 		for i, provider := range batch {
 			group.Go(func() error {
-				hits, err := provider.search(groupCtx, SearchRequest{
+				attempt, err := provider.search(groupCtx, SearchRequest{
 					Query: req.Query, Limit: perBackend, Category: req.Category,
 					IncludeDomains: req.IncludeDomains, StartPublishedDate: req.StartPublishedDate,
 					IncludeHighlights: req.IncludeHighlights, HighlightSentences: req.HighlightSentences,
 				})
-				results[i] = backendCombineResults{backend: provider.name(), results: hits, err: err}
+				results[i] = backendCombineResults{backend: provider.name(), results: attempt.hits, engineFailures: attempt.engineFailures, err: err}
 				return nil
 			})
 		}
 		_ = group.Wait()
 		for _, result := range results {
+			failures = append(failures, result.engineFailures...)
 			switch {
 			case result.err == nil && len(result.results) > 0:
 				collected = append(collected, result)
@@ -80,10 +83,11 @@ func (s *Service) combineSearch(ctx context.Context, chain []searchProvider, req
 	}
 	merged := reciprocalRankFusion(collected, req.Limit)
 	return SearchResponse{
-		Query:     req.Query,
-		Results:   merged,
-		Fallbacks: fallbacks,
-		Combine:   true,
+		Query:          req.Query,
+		Results:        merged,
+		Fallbacks:      fallbacks,
+		EngineFailures: failures,
+		Combine:        true,
 	}, nil
 }
 

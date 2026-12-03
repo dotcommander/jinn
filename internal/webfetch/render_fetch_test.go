@@ -293,3 +293,54 @@ func TestServiceFetchDefaultNeverDoesNotInitializeRenderer(t *testing.T) {
 		t.Fatal("static fetch initialized the browser renderer")
 	}
 }
+
+func TestServiceFetchAutoRenderPreservesThreadComments(t *testing.T) {
+	t.Parallel()
+	for _, reader := range []string{ReaderModeAuto, ReaderModeDefuddle} {
+		for _, tt := range []struct{ name, html, outcome string }{
+			{"empty", "<html><body><div></div></body></html>", OutcomeEmptyExtraction},
+			{"sign-in", "<html><body><article><p>Sign in</p></article></body></html>", OutcomeSuspectedChallenge},
+		} {
+			t.Run(reader+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+				checkStaticThreadFallback(t, reader, tt.html, tt.outcome)
+			})
+		}
+	}
+}
+
+func checkStaticThreadFallback(t *testing.T, reader, renderedHTML, outcome string) {
+	t.Helper()
+	const parentComment = "The parent comment explains why the original measurements were taken at sunrise."
+	const reply = "The nested reply confirms that the same instrument was used for the afternoon reading."
+	thread := "<html><body><main id='app'><article><h1>Field notes</h1><p>" +
+		parentComment + "</p><blockquote><p>" + reply + "</p></blockquote></article></main></body></html>"
+
+	var requests atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/thread" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(thread))
+	}))
+	t.Cleanup(target.Close)
+
+	service := NewService(Config{AllowPrivateNetworks: true, ReaderEndpoint: target.URL + "/reader"})
+	renderer := &fakePageRenderer{page: renderedPage{HTML: renderedHTML, FinalURL: target.URL + "/rendered", StatusCode: http.StatusOK}}
+	service.renderer = renderer
+	doc, err := service.Fetch(t.Context(), FetchRequest{URL: target.URL + "/thread", Reader: reader, Render: RenderModeAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doc.Content, parentComment) || !strings.Contains(doc.Content, reply) {
+		t.Fatalf("missing comment text in %q", doc.Content)
+	}
+	if doc.Rendered || doc.FinalURL != target.URL+"/thread" || doc.Outcome != OutcomeContent || len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0], outcome) {
+		t.Fatalf("incorrect selection or warning: %+v", doc)
+	}
+	if requests.Load() != 1 || renderer.calls.Load() != 1 {
+		t.Fatalf("requests = %d, renders = %d", requests.Load(), renderer.calls.Load())
+	}
+}

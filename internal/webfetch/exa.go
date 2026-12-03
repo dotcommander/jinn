@@ -46,9 +46,9 @@ type exaResult struct {
 	PublishedDate string   `json:"publishedDate"`
 }
 
-func (p exaProvider) search(ctx context.Context, req SearchRequest) ([]SearchResult, error) {
+func (p exaProvider) search(ctx context.Context, req SearchRequest) (providerSearchResult, error) {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return nil, newCodedError(errors.New("EXA_API_KEY is required for Exa search"), ErrorCodeMissingAPIKey, "set EXA_API_KEY before selecting the exa search provider")
+		return providerSearchResult{}, newCodedError(errors.New("EXA_API_KEY is required for Exa search"), ErrorCodeMissingAPIKey, "set EXA_API_KEY before selecting the exa search provider")
 	}
 	body := exaSearchRequest{
 		Query:              req.Query,
@@ -63,7 +63,7 @@ func (p exaProvider) search(ctx context.Context, req SearchRequest) ([]SearchRes
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("marshal Exa request: %w", err)
+		return providerSearchResult{}, fmt.Errorf("marshal Exa request: %w", err)
 	}
 
 	headers := make(http.Header)
@@ -72,12 +72,12 @@ func (p exaProvider) search(ctx context.Context, req SearchRequest) ([]SearchRes
 	headers.Set("x-api-key", strings.TrimSpace(p.apiKey))
 	resp, err := p.client.Do(ctx, http.MethodPost, p.endpoint, headers, payload)
 	if err != nil {
-		return nil, fmt.Errorf("exa search request: %w", err)
+		return providerSearchResult{}, fmt.Errorf("exa search request: %w", err)
 	}
 
 	var decoded exaSearchResponse
 	if err := decodeJSON(resp.Body, &decoded, "Exa search"); err != nil {
-		return nil, err
+		return providerSearchResult{}, err
 	}
 	results := make([]SearchResult, 0, len(decoded.Results))
 	for _, result := range decoded.Results {
@@ -88,5 +88,5 @@ func (p exaProvider) search(ctx context.Context, req SearchRequest) ([]SearchRes
 			Highlights:  result.Highlights,
 		})
 	}
-	return results, nil
+	return providerSearchResult{hits: results}, nil
 }

@@ -38,12 +38,12 @@ type tavilyResult struct {
 	PublishedDate string `json:"published_date"`
 }
 
-func (p tavilyProvider) search(ctx context.Context, req SearchRequest) ([]SearchResult, error) {
+func (p tavilyProvider) search(ctx context.Context, req SearchRequest) (providerSearchResult, error) {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return nil, newCodedError(errors.New("TAVILY_API_KEY is required for Tavily search"), ErrorCodeMissingAPIKey, "set TAVILY_API_KEY before selecting the tavily search provider")
+		return providerSearchResult{}, newCodedError(errors.New("TAVILY_API_KEY is required for Tavily search"), ErrorCodeMissingAPIKey, "set TAVILY_API_KEY before selecting the tavily search provider")
 	}
 	if strings.TrimSpace(req.Category) != "" {
-		return nil, unsupportedSearchOptionError("category")
+		return providerSearchResult{}, unsupportedSearchOptionError("category")
 	}
 	body := tavilySearchRequest{
 		APIKey:         strings.TrimSpace(p.apiKey),
@@ -54,24 +54,24 @@ func (p tavilyProvider) search(ctx context.Context, req SearchRequest) ([]Search
 	if req.StartPublishedDate != "" {
 		start, err := time.Parse(time.RFC3339, req.StartPublishedDate)
 		if err != nil {
-			return nil, newCodedError(fmt.Errorf("tavily start_date: %w", err), ErrorCodeInvalidArgument, "use a valid RFC3339 or YYYY-MM-DD start date")
+			return providerSearchResult{}, newCodedError(fmt.Errorf("tavily start_date: %w", err), ErrorCodeInvalidArgument, "use a valid RFC3339 or YYYY-MM-DD start date")
 		}
 		body.StartDate = start.UTC().Format("2006-01-02")
 	}
 	payload, err := json.Marshal(body) //nolint:gosec // Tavily requires the API key in the request body by provider contract; it is never logged.
 	if err != nil {
-		return nil, fmt.Errorf("marshal Tavily request: %w", err)
+		return providerSearchResult{}, fmt.Errorf("marshal Tavily request: %w", err)
 	}
 	headers := make(http.Header)
 	headers.Set("Accept", "application/json")
 	headers.Set("Content-Type", "application/json")
 	resp, err := p.client.Do(ctx, http.MethodPost, p.endpoint, headers, payload)
 	if err != nil {
-		return nil, fmt.Errorf("tavily search request: %w", err)
+		return providerSearchResult{}, fmt.Errorf("tavily search request: %w", err)
 	}
 	var decoded tavilySearchResponse
 	if err := decodeJSON(resp.Body, &decoded, "Tavily search"); err != nil {
-		return nil, err
+		return providerSearchResult{}, err
 	}
 	results := make([]SearchResult, 0, len(decoded.Results))
 	for _, result := range decoded.Results {
@@ -88,5 +88,5 @@ func (p tavilyProvider) search(ctx context.Context, req SearchRequest) ([]Search
 			Highlights:  highlights,
 		})
 	}
-	return results, nil
+	return providerSearchResult{hits: results}, nil
 }

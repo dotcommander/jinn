@@ -13,8 +13,8 @@ type combineStubProvider struct {
 }
 
 func (p combineStubProvider) name() string { return p.backend }
-func (p combineStubProvider) search(context.Context, SearchRequest) ([]SearchResult, error) {
-	return p.results, p.err
+func (p combineStubProvider) search(context.Context, SearchRequest) (providerSearchResult, error) {
+	return providerSearchResult{hits: p.results}, p.err
 }
 
 func combineService(chain ...searchProvider) *Service {
